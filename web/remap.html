@@ -116,7 +116,7 @@
 <body>
 <div class="top">
   <div class="topin">
-    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-11-27i</span></div>
+    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-11-28a</span></div>
     <button class="primary" id="connect">Connect controller</button>
     <span id="status" class="chip">not connected</span>
     <span id="batt" class="chip" hidden></span>
@@ -899,6 +899,13 @@ function setDirty(v=true,p){ if(v) dirtyP.add(p===undefined?cur:p); else if(p===
   dirty=dirtyP.size>0; const el=$("#dirty"); el.style.display=dirty?"":"none";
   el.textContent=dirty?`unsaved changes: profile ${[...dirtyP].sort().map(k=>k+1).join(", ")}`:"unsaved changes"; }
 $("#dlgDone").onclick=()=>$("#dlg").close();
+/* a click beside the editor (on the dimmed page) closes it like Done: the choices are already in the
+ * profile; both the press and the release outside, so a drag that ends outside does not close it */
+{ const d=$("#dlg"); let downOut=false;
+  const outside=e=>{ if(e.target!==d) return false; const r=d.getBoundingClientRect();
+    return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom; };
+  d.addEventListener("pointerdown",e=>{ downOut=outside(e); });
+  d.addEventListener("click",e=>{ if(downOut&&outside(e)&&d.open) d.close(); downOut=false; }); }
 $("#dlgClear").onclick=()=>{ if(typeof sel==="number"){ prof[cur].fill(0,bOff(sel),bOff(sel)+14); setDirty(); render(); } };
 $("#dlg").addEventListener("close",()=>{ layer=0; });
 $("#dlg").addEventListener("close",()=>{ sel=null; render(); });
