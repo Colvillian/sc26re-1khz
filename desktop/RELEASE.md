@@ -1,8 +1,11 @@
-## SC2 Overlay 1.5.1 for Windows and Linux
+## SC2 Overlay 1.5.2 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.1: the remapper as in firmware v51.9**
+**New in 1.5.2**
+- **A click beside an editor closes it like Done**: choose a binding, click on the dimmed remapper behind it and the choice is kept (send it with Save to controller, as before).
+
+**From 1.5.1: the remapper as in firmware v51.9**
 - **Laid out like Steam Input's controller page**: bumper, trigger, back buttons and View / Menu, grip, trackpad (with its Click and Touch) down the sides; left stick (with L3 click and stick touch), d-pad, gyro and accelerometer, right stick, face buttons along the bottom. Steam's names in brackets: LB (L1), View (Select), Menu (Start)…
 - **Accelerometer "With the gyro"**: always works, off while the gyro aims, or off while it aims but working with activation "always" (needs firmware v51.9).
 - **Keep controller on**: while the remapper is connected, the controller does not switch itself off.
