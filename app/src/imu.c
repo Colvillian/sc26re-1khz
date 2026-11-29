@@ -386,7 +386,7 @@ static bool raw_ts_valid;
  * reading: the window passes good samples and holds the newest one over the bad ones.
  */
 #define SETTLE_G 16384 /* 1 g in report units */
-static int16_t settle_good[3];
+static int16_t settle_good[3], settle_g1[3], settle_g2[3];
 static bool settle_have, settle_was;
 static uint32_t settle_good_ms;
 
@@ -396,6 +396,11 @@ static bool accel_reading_bad(const struct controller_report *r)
 	                      (float)r->accel_z * r->accel_z);
 
 	return m < 0.6f * SETTLE_G || m > 1.35f * SETTLE_G;
+}
+
+static int16_t median3(int16_t a, int16_t b, int16_t c)
+{
+	return a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
 }
 
 static void settle_motion(struct controller_report *r)
@@ -414,6 +419,12 @@ static void settle_motion(struct controller_report *r)
 			settle_good_ms = now;
 			settle_have = true;
 		}
+		settle_g2[0] = settle_g1[0];
+		settle_g2[1] = settle_g1[1];
+		settle_g2[2] = settle_g1[2];
+		settle_g1[0] = r->gyro_x;
+		settle_g1[1] = r->gyro_y;
+		settle_g1[2] = r->gyro_z;
 		settle_was = false;
 		return;
 	}
@@ -440,6 +451,23 @@ static void settle_motion(struct controller_report *r)
 	else if(bad)
 	{
 		r->accel_x = r->accel_y = r->accel_z = 0;
+	}
+	{
+		/* single gyro samples are off on their own too (measured: 981 counts on one axis, twice,
+		 * 77 and 105 ms after 2000 -> 250 dps, with a good accelerometer reading): in the window
+		 * the gyro goes through a median of the last three samples (one sample later) */
+		const int16_t now_v[3] = { r->gyro_x, r->gyro_y, r->gyro_z };
+		int16_t out[3];
+
+		for(size_t i = 0; i < 3; ++i)
+		{
+			out[i] = median3(settle_g2[i], settle_g1[i], now_v[i]);
+			settle_g2[i] = settle_g1[i];
+			settle_g1[i] = now_v[i];
+		}
+		r->gyro_x = out[0];
+		r->gyro_y = out[1];
+		r->gyro_z = out[2];
 	}
 	if(bad)
 	{
