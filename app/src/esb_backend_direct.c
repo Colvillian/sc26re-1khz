@@ -67,7 +67,7 @@ static volatile uint32_t crc_bad_events;
 static volatile uint32_t rx_dropped_events;
 /* received / dropped (queue full) by kind: 0 empty (1 byte), 1 the Puck's routine E3 poll, 2 the rest
  * (host commands: settings, channel map, wake); and the fullest the queue got (sc26re/esbdbg) */
-static volatile uint32_t rx_kind[3], rx_drop_kind[3], rx_max_fill;
+static volatile uint32_t rx_kind[3], rx_drop_kind[3], rx_max_fill, rx_empty_skipped;
 static atomic_t pending_tx_success_events;
 static atomic_t pending_rx_received_events;
 static bool event_thread_started;
@@ -395,7 +395,15 @@ static void radio_isr(const void *arg)
 
 			rx_kind[kind]++;
 			key = k_spin_lock(&fifo_lock);
-			if(rx_count < RX_FIFO_SIZE)
+			if(kind == 0U && rx_count >= RX_FIFO_SIZE / 2U)
+			{
+				/* an empty frame carries nothing: while the event thread is busy (writing a
+				 * setting to flash takes tens of ms) keep the rest of the queue for frames
+				 * with content, which were ACKed and then dropped once empty ones filled it.
+				 * Still ACKed, so the Puck sees no difference. */
+				rx_empty_skipped++;
+			}
+			else if(rx_count < RX_FIFO_SIZE)
 			{
 				struct valve_esb_payload *payload = &rx_fifo[rx_head];
 
@@ -740,7 +748,7 @@ uint32_t valve_esb_backend_crc_bad_events(void)
 	return crc_bad_events;
 }
 
-void valve_esb_backend_rx_stats(uint32_t out[7])
+void valve_esb_backend_rx_stats(uint32_t out[8])
 {
 	for(size_t i = 0; i < 3; ++i)
 	{
@@ -748,6 +756,7 @@ void valve_esb_backend_rx_stats(uint32_t out[7])
 		out[3 + i] = rx_drop_kind[i];
 	}
 	out[6] = rx_max_fill;
+	out[7] = rx_empty_skipped;
 }
 
 uint32_t valve_esb_backend_rx_dropped_events(void)

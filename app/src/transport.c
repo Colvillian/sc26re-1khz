@@ -106,9 +106,9 @@ __weak uint32_t transport_esb_backend_crc_bad_events(void)
 	return 0;
 }
 
-__weak void transport_esb_rx_debug(uint8_t out[28])
+__weak void transport_esb_rx_debug(uint8_t out[32])
 {
-	memset(out, 0, 28);
+	memset(out, 0, 32);
 }
 
 __weak uint32_t transport_esb_backend_rx_dropped_events(void)

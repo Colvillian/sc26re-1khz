@@ -101,4 +101,4 @@ uint32_t valve_esb_backend_crc_ok_events(void);
 uint32_t valve_esb_backend_crc_bad_events(void);
 uint32_t valve_esb_backend_rx_dropped_events(void);
 /* received and dropped frames by kind (empty, routine poll, other) and the fullest queue */
-void valve_esb_backend_rx_stats(uint32_t out[7]);
+void valve_esb_backend_rx_stats(uint32_t out[8]); /* ... and empty frames left out while busy */
