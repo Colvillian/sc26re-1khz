@@ -1,8 +1,11 @@
-## SC2 Overlay 1.5.2 for Windows and Linux
+## SC2 Overlay 1.5.3 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.2**
+**New in 1.5.3**
+- **Fixed: gyro and controller settings could be lost over the Puck.** Saving a page of settings wrote each one to the controller's flash; while it writes, a setting arriving from the Puck could be dropped, and the page still said "saved" (for example the gyro sample rate stayed at 2000 Hz after a restart). Now each setting is read back and sent again if it did not arrive, and Save writes only what you changed, so it is also much faster.
+
+**From 1.5.2**
 - **A click beside an editor closes it like Done**: choose a binding, click on the dimmed remapper behind it and the choice is kept (send it with Save to controller, as before).
 
 **From 1.5.1: the remapper as in firmware v51.9**
