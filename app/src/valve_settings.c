@@ -634,6 +634,15 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 28;
 		return true;
 	}
+	if(strcmp(path, "sc26re/bledbg") == 0 && capacity >= 32)
+	{
+		/* Bluetooth pairing: chord seen at start, window open, identity, last failure reason,
+		 * bonds on identities 0..2, started; window ms left, pairing requests, rejected (window
+		 * closed), failed, completed (le32); uptime */
+		transport_ble_debug(buf);
+		*len = 32;
+		return true;
+	}
 	if(strcmp(path, "sc26re/esbdbg") == 0 && capacity >= 32)
 	{
 		/* Puck frames since power-on (le32): received empty / routine poll / other, dropped

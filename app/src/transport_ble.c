@@ -118,6 +118,9 @@ static struct bt_conn *active_conn;
 static uint32_t ble_subscriptions;
 static bool ble_disconnect_pending;
 static atomic_t ble_pairing_allowed;
+/* sc26re/bledbg: why pairing fails (v51.12 BT pairing report) */
+static uint32_t bledbg_accept, bledbg_rejected, bledbg_failed, bledbg_complete;
+static uint8_t bledbg_last_reason = 0xFF, bledbg_chord;
 static uint32_t input_no_subscription_logs;
 static uint32_t input_notify_error_logs;
 static uint32_t input_42_reports_sent;
@@ -715,7 +718,13 @@ static enum bt_security_err ble_pairing_accept_cb(struct bt_conn *conn,
 	ARG_UNUSED(conn);
 	ARG_UNUSED(feat);
 
-	return ble_pairing_window_open() ? BT_SECURITY_ERR_SUCCESS : BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+	bledbg_accept++;
+	if(!ble_pairing_window_open())
+	{
+		bledbg_rejected++;
+		return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+	}
+	return BT_SECURITY_ERR_SUCCESS;
 }
 
 static const struct bt_conn_auth_cb ble_auth_cb = {
@@ -726,6 +735,8 @@ static const struct bt_conn_auth_cb ble_auth_cb = {
 static void ble_pairing_complete_cb(struct bt_conn *conn, bool bonded)
 {
 	struct bt_conn_info info;
+
+	bledbg_complete++;
 
 	if(bt_conn_get_info(conn, &info) == 0)
 	{
@@ -747,6 +758,9 @@ static void ble_pairing_complete_cb(struct bt_conn *conn, bool bonded)
 static void ble_pairing_failed_cb(struct bt_conn *conn, enum bt_security_err reason)
 {
 	struct bt_conn_info info;
+
+	bledbg_failed++;
+	bledbg_last_reason = (uint8_t)reason;
 
 	if(bt_conn_get_info(conn, &info) == 0)
 	{
@@ -1198,6 +1212,8 @@ int transport_ble_init(void)
 	{
 		bool pairing_requested = hardware_pairing_chord_pressed();
 
+		bledbg_chord = pairing_requested ? 1U : 0U;
+
 		atomic_set(&ble_pairing_allowed, pairing_requested ? 1 : 0);
 		ble_pairing_deadline_ms =
 		    k_uptime_get() + (int64_t)CONFIG_BT_LIM_ADV_TIMEOUT * MSEC_PER_SEC;
@@ -1602,6 +1618,38 @@ int transport_ble_send_battery_status(const struct controller_battery_report *re
 	                     input_43.size);
 	bt_conn_unref(snapshot.conn);
 	return err;
+}
+
+static void bledbg_count_bond(const struct bt_bond_info *info, void *user_data)
+{
+	ARG_UNUSED(info);
+	(*(uint8_t *)user_data)++;
+}
+
+void transport_ble_debug(uint8_t out[32])
+{
+	int64_t left = ble_pairing_deadline_ms - k_uptime_get();
+	uint8_t bonds[3] = { 0 };
+
+	memset(out, 0, 32);
+	for(uint8_t id = 0; id < 3; ++id)
+	{
+		bt_foreach_bond(id, bledbg_count_bond, &bonds[id]);
+	}
+	out[0] = bledbg_chord;
+	out[1] = atomic_get(&ble_pairing_allowed) != 0 ? 1U : 0U;
+	out[2] = ble_identity;
+	out[3] = bledbg_last_reason;
+	out[4] = bonds[0];
+	out[5] = bonds[1];
+	out[6] = bonds[2];
+	out[7] = ble_started ? 1U : 0U;
+	sys_put_le32((uint32_t)(left > 0 ? left : 0), &out[8]);
+	sys_put_le32(bledbg_accept, &out[12]);
+	sys_put_le32(bledbg_rejected, &out[16]);
+	sys_put_le32(bledbg_failed, &out[20]);
+	sys_put_le32(bledbg_complete, &out[24]);
+	sys_put_le32(k_uptime_get_32(), &out[28]);
 }
 
 bool transport_ble_pairing_window_open(void)
