@@ -634,6 +634,14 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 28;
 		return true;
 	}
+	if(strcmp(path, "sc26re/esbdbg") == 0 && capacity >= 28)
+	{
+		/* Puck frames since power-on (le32): received empty / routine poll / other, dropped
+		 * (queue full) empty / routine poll / other, the fullest the queue got */
+		transport_esb_rx_debug(buf);
+		*len = 28;
+		return true;
+	}
 	if(strcmp(path, "sc26re/usbdbg") == 0 && capacity >= 28)
 	{
 		/* USB feature reports since power-on (le32): SET count, GET count, the longest pause

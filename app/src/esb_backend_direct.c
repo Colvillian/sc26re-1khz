@@ -65,6 +65,9 @@ static volatile uint32_t end_events;
 static volatile uint32_t crc_ok_events;
 static volatile uint32_t crc_bad_events;
 static volatile uint32_t rx_dropped_events;
+/* received / dropped (queue full) by kind: 0 empty (1 byte), 1 the Puck's routine E3 poll, 2 the rest
+ * (host commands: settings, channel map, wake); and the fullest the queue got (sc26re/esbdbg) */
+static volatile uint32_t rx_kind[3], rx_drop_kind[3], rx_max_fill;
 static atomic_t pending_tx_success_events;
 static atomic_t pending_rx_received_events;
 static bool event_thread_started;
@@ -386,6 +389,11 @@ static void radio_isr(const void *arg)
 
 		if(!retransmit_payload)
 		{
+			const uint8_t kind = rx_dma[0] <= 1U ? 0U
+			                     : (rx_dma[0] == 5U && rx_dma[2] == 0xE3U && rx_dma[3] == 2U && rx_dma[4] == 1U) ? 1U
+			                                                                                                    : 2U;
+
+			rx_kind[kind]++;
 			key = k_spin_lock(&fifo_lock);
 			if(rx_count < RX_FIFO_SIZE)
 			{
@@ -399,11 +407,16 @@ static void radio_isr(const void *arg)
 				memcpy(payload->data, &rx_dma[2], payload->length);
 				rx_head = (rx_head + 1) % RX_FIFO_SIZE;
 				rx_count++;
+				if(rx_count > rx_max_fill)
+				{
+					rx_max_fill = rx_count;
+				}
 				rx_received = true;
 			}
 			else
 			{
 				rx_dropped_events++;
+				rx_drop_kind[kind]++;
 			}
 			k_spin_unlock(&fifo_lock, key);
 		}
@@ -725,6 +738,16 @@ uint32_t valve_esb_backend_crc_ok_events(void)
 uint32_t valve_esb_backend_crc_bad_events(void)
 {
 	return crc_bad_events;
+}
+
+void valve_esb_backend_rx_stats(uint32_t out[7])
+{
+	for(size_t i = 0; i < 3; ++i)
+	{
+		out[i] = rx_kind[i];
+		out[3 + i] = rx_drop_kind[i];
+	}
+	out[6] = rx_max_fill;
 }
 
 uint32_t valve_esb_backend_rx_dropped_events(void)

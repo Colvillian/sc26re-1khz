@@ -1640,6 +1640,17 @@ uint32_t transport_esb_backend_crc_bad_events(void)
 	return valve_esb_backend_crc_bad_events();
 }
 
+void transport_esb_rx_debug(uint8_t out[28])
+{
+	uint32_t v[7];
+
+	valve_esb_backend_rx_stats(v);
+	for(size_t i = 0; i < 7; ++i)
+	{
+		sys_put_le32(v[i], &out[4 * i]);
+	}
+}
+
 uint32_t transport_esb_backend_rx_dropped_events(void)
 {
 	return valve_esb_backend_rx_dropped_events();
