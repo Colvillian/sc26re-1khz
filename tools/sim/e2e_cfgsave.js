@@ -33,6 +33,20 @@ const res = []; const check = (n, ok, i = '') => { res.push(ok); console.log((ok
   // single switches always write (the controller may have changed them itself)
   r = await pg.evaluate(async () => { __ops.length = 0; const v = await cfgGet('remap_on'); await cfgSet('remap_on', v); return __ops.filter(x => /remap_on/.test(x)); });
   check('a single switch writes even when unchanged', r.some(x => /^ee/.test(x)) && r.some(x => /^ef/.test(x)), r.join(' | '));
+  // a lost piece of a profile save is sent again (before: "saved, but reading it back differs", the
+  // controller left with a mixed profile)
+  r = await pg.evaluate(async () => { showView('map'); const o = window.send; let dropped = 0;
+    window.send = async (p, op, d) => { if (op === 0xEE && /^sc26re\/rmp\/0\/28$/.test(p) && !dropped++) return; return o(p, op, d); };
+    try { prof[0][40] ^= 1; setDirty(true, 0); document.getElementById('write').click();
+      for (let i = 0; i < 200 && !/saved|differs|err/.test(document.querySelector('#pstatus').textContent); i++) await new Promise(r => setTimeout(r, 100));
+      bulk++; let same; try { const back = await readProfile(0); same = back.every((v, i) => v === prof[0][i]); } finally { bulk--; }
+      return [dropped, document.querySelector('#pstatus').textContent, same]; } finally { window.send = o; } });
+  check('a profile piece lost on the way is sent again', r[0] >= 2 && /saved to the controller/.test(r[1]) && r[2], JSON.stringify(r));
+  r = await pg.evaluate(async () => { const o = window.send; let dropped = 0, ops = 0;
+    window.send = async (p, op, d) => { if (/gm_enabled/.test(p)) { ops++; if (op === 0xEE && !dropped++) return; } return o(p, op, d); };
+    try { bulk++; let before; try { before = await cfgGet('gm_enabled'); } finally { bulk--; } document.getElementById('gmOn').click();
+      await new Promise(r => setTimeout(r, 1500)); bulk++; try { const after = await cfgGet('gm_enabled'); await cfgPut('gm_enabled', before, false); return [before, after, dropped]; } finally { bulk--; } } finally { window.send = o; } });
+  check('the Gyro mouse on/off switch: a lost write is sent again', r[2] >= 2 && r[1] === (r[0] ? 0 : 1), JSON.stringify(r));
   check('no page errors', errs.length === 0, errs.join(' | '));
   console.log(res.filter(x => x).length + ' passed, ' + res.filter(x => !x).length + ' failed'); await br.close();
 })();

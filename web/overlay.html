@@ -566,6 +566,7 @@ window.addEventListener("contextmenu", e => { if (editOn) { e.preventDefault(); 
 window.addEventListener("message", e => { if (e.origin === location.origin && e.data === "sc26re:edit") setEdit(!editOn); });
 function drawOne(c, m, g, label, a, BG, ACC) {
   const { cx, cy, R } = g;
+  if (!(R >= 4)) return; /* a window or frame with no room yet (hidden, or just opening): arc() throws on a negative radius */
   c.font = `600 ${Math.max(10, R * 0.11)}px system-ui,Segoe UI,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
   const fit = (t, w) => { if (c.measureText(t).width <= w) return t; while (t.length > 1 && c.measureText(t + "…").width > w) t = t.slice(0, -1); return t + "…"; };
   if (m.kind === 1) {
