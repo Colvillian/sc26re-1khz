@@ -376,6 +376,77 @@ static int16_t raw_accel[3];
 static uint32_t raw_last_ts;
 static bool raw_ts_valid;
 
+/*
+ * For 1.5 s after a range change (imu_settling) the sensor passes other ranges: measured on a
+ * still controller, the accelerometer in the pad report reads 0 or 1.4..2 g for ~0.1 s, about 30 ms
+ * and again about 1.05 s after the change, and a gyro sample or two is off with it. The remapper
+ * ignores that window; this keeps it from the host (Steam) too, as the user chose: the accelerometer
+ * holds its last good reading for the window, and a gyro sample that comes with a wrong
+ * accelerometer reading is sent as 0. After the motion sensor was off, there is no recent good
+ * reading: the window passes good samples and holds the newest one over the bad ones.
+ */
+#define SETTLE_G 16384 /* 1 g in report units */
+static int16_t settle_good[3];
+static bool settle_have, settle_was;
+static uint32_t settle_good_ms;
+
+static bool accel_reading_bad(const struct controller_report *r)
+{
+	const float m = sqrtf((float)r->accel_x * r->accel_x + (float)r->accel_y * r->accel_y +
+	                      (float)r->accel_z * r->accel_z);
+
+	return m < 0.6f * SETTLE_G || m > 1.35f * SETTLE_G;
+}
+
+static void settle_motion(struct controller_report *r)
+{
+	const uint32_t now = k_uptime_get_32();
+	const bool settling = imu_settling();
+	const bool bad = accel_reading_bad(r);
+
+	if(!settling)
+	{
+		if(r->accel_x != 0 || r->accel_y != 0 || r->accel_z != 0)
+		{
+			settle_good[0] = r->accel_x;
+			settle_good[1] = r->accel_y;
+			settle_good[2] = r->accel_z;
+			settle_good_ms = now;
+			settle_have = true;
+		}
+		settle_was = false;
+		return;
+	}
+	if(!settle_was)
+	{
+		/* a good reading from just before the change is held; an older one (the motion sensor
+		 * was off, the controller may have turned since) is not */
+		settle_have = settle_have && (uint32_t)(now - settle_good_ms) < 200U;
+		settle_was = true;
+	}
+	else if(!settle_have && !bad)
+	{
+		settle_good[0] = r->accel_x;
+		settle_good[1] = r->accel_y;
+		settle_good[2] = r->accel_z;
+		settle_have = true;
+	}
+	if(settle_have)
+	{
+		r->accel_x = settle_good[0];
+		r->accel_y = settle_good[1];
+		r->accel_z = settle_good[2];
+	}
+	else if(bad)
+	{
+		r->accel_x = r->accel_y = r->accel_z = 0;
+	}
+	if(bad)
+	{
+		r->gyro_x = r->gyro_y = r->gyro_z = 0;
+	}
+}
+
 static void store_cached_imu_report(const struct controller_report *report)
 {
 	k_spinlock_key_t key = k_spin_lock(&cached_imu_report_lock);
@@ -1358,6 +1429,7 @@ static int build_imu_report_from_stream(const uint8_t *buf)
 #endif
 	if(updated)
 	{
+		settle_motion(&report);
 		store_cached_imu_report(&report);
 		k_mutex_unlock(&imu_io_lock);
 #if CONFIG_IBEX_IMU_WAKES_REPORT
@@ -2065,6 +2137,7 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 		process_accel(accel, &report);
 		process_gyro(gyro, &report);
 		report.imu_timestamp_us = (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+		settle_motion(&report);
 		store_cached_imu_report(&report);
 		gyro_report_axes_dps(gyro, gm_dps);
 		{
