@@ -116,7 +116,7 @@
 <body>
 <div class="top">
   <div class="topin">
-    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-11-28a</span></div>
+    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-11-29a</span></div>
     <button class="primary" id="connect">Connect controller</button>
     <span id="status" class="chip">not connected</span>
     <span id="batt" class="chip" hidden></span>
@@ -947,11 +947,25 @@ async function read(path){ const d=ctl(); if(!d) throw new Error("connect first"
     }catch(e){ last=e; await new Promise(s=>setTimeout(s,40+a*30)); } }
     throw last; }); }
 const s16=(b,i)=>{ const v=b[i]|(b[i+1]<<8); return v>32767?v-65536:v; };
-async function cfgGet(n){ const b=await read("sc26re/"+n); return b.length>=2?s16(b,0):null; }
-async function cfgSet(n,v){ await send("sc26re/"+n,0xEE,[v&255,(v>>8)&255]); await send("sc26re/"+n,0xEF); }
+const cfgKnown={}, cfgUnsaved=new Set(); /* the controller's value as last read or written; applied but not saved */
+async function cfgGet(n){ const b=await read("sc26re/"+n); const v=b.length>=2?s16(b,0):null; if(v!==null) cfgKnown[n]=v; return v; }
+/* write one setting, and check it arrived. Over the Puck a write can be lost: saving (0xEF) writes the
+ * controller's flash, which can stall it for tens of ms, and a radio packet that comes meanwhile is
+ * dropped. So: stage, read back until the value is there (a few tries), save, then read again, which
+ * waits out the flash write before the next request goes. The firmware may adjust a value (range, report
+ * rate steps, "auto" = -32768): what it reads back after the tries is what it keeps. A setting the
+ * controller already has (as read, and not just applied) is not written again by a page of settings
+ * (skipKnown): one Save writes only what changed, instead of dozens of flash writes. Single switches
+ * (remapper on, active profile…) always write: the controller may have changed them itself. */
+async function cfgPut(n,v,save,skipKnown){ const path="sc26re/"+n;
+  if(skipKnown&&cfgKnown[n]===v&&(!save||!cfgUnsaved.has(n))) return;
+  for(let a=0;a<4;a++){ await send(path,0xEE,[v&255,(v>>8)&255]); const got=await cfgGet(n); if(v===-32768||got===v||got===null) break; }
+  if(save){ await send(path,0xEF); await cfgGet(n); cfgUnsaved.delete(n); } else cfgUnsaved.add(n); }
+async function cfgSet(n,v){ await cfgPut(n,v,true); }
 
 $("#connect").onclick=async()=>{
   try{
+    for(const k in cfgKnown) delete cfgKnown[k]; cfgUnsaved.clear();
     let sel=await navigator.hid.requestDevice({filters:[{vendorId:0x28de}]});
     /* the Windows overlay app picks one interface for the request: the others it allows too */
     if(window.sc26reApp&&sel.length) sel=[...new Set([...sel,...(await navigator.hid.getDevices()).filter(d=>d.vendorId===0x28de&&d.productId===sel[0].productId)])];
@@ -1472,7 +1486,7 @@ async function gyRead(){
     $("#gyStatus").innerHTML='<span class="ok">read</span>';
   }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
-async function put(n,v,save){ await send("sc26re/"+n,0xEE,[v&255,(v>>8)&255]); if(save) await send("sc26re/"+n,0xEF); }
+async function put(n,v,save){ await cfgPut(n,v,save,true); }
 async function gyWrite(save){
   try{
     for(const [n,,kind,o,scale] of GY){
