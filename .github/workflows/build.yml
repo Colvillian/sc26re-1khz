@@ -98,6 +98,21 @@ jobs:
           gh release create "$tag" out/*.fw --target "$GITHUB_SHA" --latest \
             --title "sc26re 1 kHz $tag" --notes-file "$f"
 
+      - name: Keep published release notes in step with docs/releases (master)
+        # a correction to an older release's notes (docs/releases/vX.md) reaches its GitHub release;
+        # only the text changes, never the files or the tag
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in docs/releases/v*.md; do
+            tag=$(basename "$f" .md)
+            body=$(gh release view "$tag" --json body --jq .body 2>/dev/null) || continue
+            if [ "$body" != "$(cat "$f")" ]; then
+              gh release edit "$tag" --notes-file "$f" && echo "$tag: notes updated"
+            fi
+          done
+
       - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

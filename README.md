@@ -31,9 +31,9 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 
 ## Download and flash
 
-1. **Save your profiles first.** Flashing erases the custom firmware's storage, so remapper profiles are lost on every update. In the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html), press **Export** for each profile, and **Import** them after flashing.
-2. Download **`SC26RE_1k.fw`** from the [latest release](https://github.com/pablo89898991/sc26re-1khz/releases/latest). Every release lists what changed.
-3. Open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, connect the controller with a USB cable, and flash the file with its flasher. The [Ibex Web Utilities](https://opensteamcontroller.github.io/Ibex-Web-Utilities/) flash the same files, including Valve's original firmware if you want to go back.
+1. Download **`SC26RE_1k.fw`** from the [latest release](https://github.com/pablo89898991/sc26re-1khz/releases/latest). Every release lists what changed.
+2. Open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, close Steam, connect the controller with a USB cable, and flash the file with its flasher. With **keep settings** ticked (the default) it backs up the controller's settings and remapper profiles before flashing and writes them back afterwards; a copy of the backup is also downloaded.
+3. Other flashers, such as the [Ibex Web Utilities](https://opensteamcontroller.github.io/Ibex-Web-Utilities/), erase the custom firmware's storage: settings, calibrations, pairings and remapper profiles. Before using one, press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html) and **Import** them afterwards. The Ibex Web Utilities also flash Valve's original firmware if you want to go back.
 
 If the controller does not start, put it in Valve's bootloader by hand: hold **View + Menu + A**, then press **Steam** to power it on, and flash again.
 
