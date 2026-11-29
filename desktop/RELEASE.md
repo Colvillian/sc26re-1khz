@@ -1,8 +1,14 @@
-## SC2 Overlay 1.5.3 for Windows and Linux
+## SC2 Overlay 1.5.4 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.3**
+**New in 1.5.4: the remapper as in firmware v51.10**
+- **Profile saves over the Puck are checked**: a lost piece is sent again until the controller has the profile exactly (before, it could keep a profile mixed with the old one).
+- The Gyro mouse switch, stick touch thresholds and the boot chime level are checked too.
+- The 3D controller window and the remapper no longer take each other's replies from the controller.
+- Report meter: "Hard reset" says that it deletes the remapper profiles too, and asks you to back up first.
+
+**From 1.5.3**
 - **Fixed: gyro and controller settings could be lost over the Puck.** Saving a page of settings wrote each one to the controller's flash; while it writes, a setting arriving from the Puck could be dropped, and the page still said "saved" (for example the gyro sample rate stayed at 2000 Hz after a restart). Now each setting is read back and sent again if it did not arrive, and Save writes only what you changed, so it is also much faster.
 
 **From 1.5.2**
@@ -27,7 +33,7 @@ Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux ver
 
 **From 1.2: update notifications.** At start and every 6 hours the app checks this project's releases and tells you when a new **SC2 Overlay** or a new **firmware** is out (tray → *Updates*). Nothing is downloaded or installed by itself.
 
-Firmware for this app: **[sc26re v51.9](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.9)**.
+Firmware for this app: **[sc26re v51.10](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.10)**.
 
 A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026, v51.8 recommended):
 
