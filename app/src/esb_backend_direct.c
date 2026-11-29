@@ -395,12 +395,14 @@ static void radio_isr(const void *arg)
 
 			rx_kind[kind]++;
 			key = k_spin_lock(&fifo_lock);
-			if(kind == 0U && rx_count >= RX_FIFO_SIZE / 2U)
+			if(kind == 0U && rx_count != 0U)
 			{
-				/* an empty frame carries nothing: while the event thread is busy (writing a
-				 * setting to flash takes tens of ms) keep the rest of the queue for frames
-				 * with content, which were ACKed and then dropped once empty ones filled it.
-				 * Still ACKed, so the Puck sees no difference. */
+				/* an empty frame carries nothing but "the Puck is there", and any frame
+				 * already waiting says that too: while the event thread is busy (writing a
+				 * setting to flash takes tens of ms) keep the queue for frames with content,
+				 * which were ACKed and then dropped once empty ones filled it. Still ACKed, so
+				 * the Puck sees no difference. (Half the queue for content was not enough:
+				 * 11 of 398 still dropped.) */
 				rx_empty_skipped++;
 			}
 			else if(rx_count < RX_FIFO_SIZE)
