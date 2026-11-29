@@ -1454,21 +1454,33 @@ int valve_settings_factory_reset(void)
 	k_mutex_lock(&valve_settings_commit_mutex, K_FOREVER);
 	for(size_t t = 0; t < ARRAY_SIZE(subtrees); ++t)
 	{
-		struct factory_reset_collect c = {
-			.subtree = subtrees[t],
-			.names = names,
-			.count = 0,
-		};
-
-		(void)settings_load_subtree_direct(subtrees[t], factory_reset_collect_cb, &c);
-		for(size_t i = 0; i < c.count; ++i)
+		/* the names are collected FACTORY_RESET_MAX_KEYS at a time: a subtree with more keys
+		 * ("user" holds the Live settings, remapper profiles, curves...) takes several passes,
+		 * otherwise the reset left part of it behind */
+		for(int pass = 0; pass < 16; ++pass)
 		{
-			int err = settings_delete(names[i]);
+			struct factory_reset_collect c = {
+				.subtree = subtrees[t],
+				.names = names,
+				.count = 0,
+			};
+			int removed = 0;
 
-			LOG_INF("factory reset: delete %s: %d", names[i], err);
-			if(err == 0)
+			(void)settings_load_subtree_direct(subtrees[t], factory_reset_collect_cb, &c);
+			for(size_t i = 0; i < c.count; ++i)
 			{
-				deleted++;
+				int err = settings_delete(names[i]);
+
+				LOG_INF("factory reset: delete %s: %d", names[i], err);
+				if(err == 0)
+				{
+					deleted++;
+					removed++;
+				}
+			}
+			if(c.count < FACTORY_RESET_MAX_KEYS || removed == 0)
+			{
+				break;
 			}
 		}
 	}

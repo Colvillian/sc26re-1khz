@@ -196,7 +196,7 @@
 
   <div class="panel">
     <h2>Hard reset to factory settings (SC26RE v40+)</h2>
-    <p class="note">Forgets everything sc26re stored &mdash; trigger, stick, trackpad-pressure and gyro calibration, settings sent by Steam, boot chime level, Bluetooth/Puck mode, <b>all Bluetooth and Puck pairings</b> &mdash; and reboots the controller. Calibration then comes back from Valve's own storage, the same values the stock firmware uses. Afterwards pair the controller with the Puck or Bluetooth again. Works over USB or the Puck; close Steam first. Same as holding Menu + View + LB + RB for 3 s while switching on.</p>
+    <p class="note">Forgets everything sc26re stored &mdash; trigger, stick, trackpad-pressure and gyro calibration, settings sent by Steam, Live settings and gyro mouse settings, <b>remapper profiles</b> (with their curves and accelerometer), boot chime level, Bluetooth/Puck mode, <b>all Bluetooth and Puck pairings</b> &mdash; and reboots the controller. Calibration then comes back from Valve's own storage, the same values the stock firmware uses. Afterwards pair the controller with the Puck or Bluetooth again. Works over USB or the Puck; close Steam first. Same as holding Menu + View + LB + RB for 3 s while switching on.</p>
     <div class="bar">
       <button id="facReset">Hard reset to factory settings…</button>
       <span id="facStatus" class="note"></span>
@@ -593,7 +593,7 @@ $("#tz").onclick=async()=>{
 };
 async function factoryReset(){
   if(!devs.length){ $("#facStatus").innerHTML='<span class="err">connect the controller first</span>'; return; }
-  if(!confirm("Hard reset the controller?\nCalibration and settings go back to Valve's factory values and ALL Puck/Bluetooth pairings are forgotten. The controller will reboot.")) return;
+  if(!confirm("Hard reset the controller?\nCalibration and settings go back to Valve's factory values, the remapper profiles are deleted and ALL Puck/Bluetooth pairings are forgotten. Back them up first (\"Back up settings only\" / Export in the remapper). The controller will reboot.")) return;
   const path=new TextEncoder().encode("sc26re/factory_reset");
   const buf=new Uint8Array(63); buf[0]=0xF0; buf[1]=path.length+1; buf.set(path,2);
   let ok=0,last="";
