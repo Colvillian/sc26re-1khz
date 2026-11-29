@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <errno.h>
 #include <string.h>
+#include <psa/crypto.h>
+#include <zephyr/random/random.h>
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -1620,6 +1622,8 @@ int transport_ble_send_battery_status(const struct controller_battery_report *re
 	return err;
 }
 
+const uint8_t *bt_pub_key_get(void); /* Zephyr host (subsys/bluetooth/host/ecc.h) */
+
 static void bledbg_count_bond(const struct bt_bond_info *info, void *user_data)
 {
 	ARG_UNUSED(info);
@@ -1649,7 +1653,16 @@ void transport_ble_debug(uint8_t out[32])
 	sys_put_le32(bledbg_rejected, &out[16]);
 	sys_put_le32(bledbg_failed, &out[20]);
 	sys_put_le32(bledbg_complete, &out[24]);
-	sys_put_le32(k_uptime_get_32(), &out[28]);
+	{
+		/* the pieces pairing needs: the host's own P-256 key (made once at start), random
+		 * numbers for the crypto library and the system */
+		uint8_t rnd[16];
+
+		out[28] = bt_pub_key_get() != NULL ? 1U : 0U;
+		out[29] = (uint8_t)(int8_t)sys_csrand_get(rnd, sizeof(rnd));
+		out[30] = (uint8_t)(int8_t)psa_generate_random(rnd, sizeof(rnd));
+		out[31] = (uint8_t)(int8_t)psa_crypto_init();
+	}
 }
 
 bool transport_ble_pairing_window_open(void)
