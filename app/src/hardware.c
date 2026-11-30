@@ -324,25 +324,16 @@ void hardware_signal_input_changed(void)
 	k_sem_give(&input_changed);
 }
 
-bool hardware_pairing_chord_pressed(void)
+bool hardware_take_ble_request(uint8_t *slot, bool *pair)
 {
-	uint32_t pressed = hardware_read_buttons();
-	const uint32_t ab = BIT(CONTROLLER_BUTTON_A) | BIT(CONTROLLER_BUTTON_B);
-	const uint32_t shoulders = BIT(CONTROLLER_BUTTON_RIGHT_SHOULDER) | BIT(CONTROLLER_BUTTON_LEFT_SHOULDER);
-
-	bool flagged = nrf_power_gpregret_get(NRF_POWER, 1) == HARDWARE_PAIRING_GPREGRET;
+	uint8_t v = (uint8_t)nrf_power_gpregret_get(NRF_POWER, 1);
 
 	nrf_power_gpregret_set(NRF_POWER, 1, 0);
-	/* A + B, or the stock chord: B + RB (or LB), held while switching on */
-	if((pressed & ab) == ab)
+	if(!HARDWARE_BLE_REQUEST_VALID(v))
 	{
-		return true;
+		return false;
 	}
-	if((pressed & BIT(CONTROLLER_BUTTON_B)) && (pressed & shoulders))
-	{
-		return true;
-	}
-	/* the chord switched the controller to Bluetooth and rebooted it: the
-	 * request survives the reboot even if the buttons were let go meanwhile */
-	return flagged;
+	*slot = v & 1U;
+	*pair = (v & 2U) != 0U;
+	return true;
 }

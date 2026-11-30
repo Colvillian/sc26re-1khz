@@ -1414,11 +1414,10 @@ int valve_settings_delete(const char *path)
 	return err;
 }
 
-#ifdef CONFIG_IBEX_HWTEST
-#define FACTORY_RESET_MAX_KEYS 46 /* test builds: RAM for the sc26re/usbdbg counters (a subtree holds far fewer) */
-#else
-#define FACTORY_RESET_MAX_KEYS 48
-#endif
+/* Names are collected in batches (see the passes below), so the batch can stay small: the
+ * RAM it used to take is the malloc arena the Bluetooth pairing crypto needs (prj.conf). */
+#define FACTORY_RESET_MAX_KEYS 16
+#define FACTORY_RESET_MAX_PASSES 64
 #define FACTORY_RESET_KEY_MAX 64
 
 struct factory_reset_collect
@@ -1475,7 +1474,7 @@ int valve_settings_factory_reset(void)
 		/* the names are collected FACTORY_RESET_MAX_KEYS at a time: a subtree with more keys
 		 * ("user" holds the Live settings, remapper profiles, curves...) takes several passes,
 		 * otherwise the reset left part of it behind */
-		for(int pass = 0; pass < 16; ++pass)
+		for(int pass = 0; pass < FACTORY_RESET_MAX_PASSES; ++pass)
 		{
 			struct factory_reset_collect c = {
 				.subtree = subtrees[t],

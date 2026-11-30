@@ -123,9 +123,12 @@ void hardware_signal_input_changed(void);
 void hardware_store_state(const struct controller_report *report);
 bool hardware_load_state(struct controller_report *report);
 uint32_t hardware_read_buttons(void);
-bool hardware_pairing_chord_pressed(void);
-/* GPREGRET[1] value: open the Bluetooth pairing window after the next reboot */
-#define HARDWARE_PAIRING_GPREGRET 0xB1U
+/* Bluetooth boot chord (B + RB right slot, B + LB left slot), decided in main.c and handed to
+ * the Bluetooth transport in GPREGRET[1], also across the reboot into Bluetooth mode:
+ * 0xC0 | pair << 1 | slot. hardware_take_ble_request() reads and clears it. */
+#define HARDWARE_BLE_REQUEST(slot, pair) (0xC0U | ((pair) ? 2U : 0U) | ((uint8_t)(slot) & 1U))
+#define HARDWARE_BLE_REQUEST_VALID(v) (((v) & 0xFCU) == 0xC0U)
+bool hardware_take_ble_request(uint8_t *slot, bool *pair);
 void hardware_haptic_pulse(void);
 int hardware_haptic_tone(uint32_t frequency_hz, uint32_t duration_ms);
 

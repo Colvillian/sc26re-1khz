@@ -67,22 +67,82 @@ static bool report_has_activity(const struct controller_report *report)
 	       abs(report->stick_right_y) > INACTIVITY_STICK_THRESHOLD;
 }
 
+/*
+ * Bluetooth boot chord, like Valve's: B + RB (right slot) or B + LB (left slot) held while
+ * switching on. Chime and blue LED at once; let go = connect to that slot; keep holding to the
+ * second chime (BLE_PAIR_HOLD_MS) = pairing mode for that slot (its old pairing is deleted,
+ * double blue pulses until a host pairs). Steam held here does not count towards power-off:
+ * the main loop's hold timer has not started yet.
+ */
+#define BLE_PAIR_HOLD_MS 2500
+static bool ble_chord_handled; /* this boot: the chord already chimed, skip the power-on chime */
+
+static int ble_chord_slot(uint32_t buttons)
+{
+	if((buttons & BIT(CONTROLLER_BUTTON_B)) == 0U)
+	{
+		return -1;
+	}
+	if(buttons & BIT(CONTROLLER_BUTTON_RIGHT_SHOULDER))
+	{
+		return 0;
+	}
+	if(buttons & BIT(CONTROLLER_BUTTON_LEFT_SHOULDER))
+	{
+		return 1;
+	}
+	return -1;
+}
+
+static void boot_led(uint8_t r, uint8_t g, uint8_t b);
+
+static bool ble_chord_hold(int slot)
+{
+	const uint32_t chord = BIT(CONTROLLER_BUTTON_B) |
+	                       BIT(slot == 0 ? CONTROLLER_BUTTON_RIGHT_SHOULDER
+	                                     : CONTROLLER_BUTTON_LEFT_SHOULDER);
+	int64_t start = k_uptime_get();
+
+	LOG_INF("Bluetooth chord: %s slot; keep holding to pair", slot == 0 ? "right" : "left");
+	boot_led(0, 0, 255);
+	(void)haptics_play_system_sound(HAPTICS_SOUND_POWER_ON);
+	while(k_uptime_get() - start < BLE_PAIR_HOLD_MS)
+	{
+		watchdog_feed();
+		k_sleep(K_MSEC(20));
+		if((hardware_read_buttons() & chord) != chord)
+		{
+			LOG_INF("Bluetooth chord released: connect to the slot");
+			return false;
+		}
+	}
+	LOG_INF("Bluetooth chord held: pairing mode");
+	(void)haptics_play_system_sound(HAPTICS_SOUND_PAIRING);
+	return true;
+}
+
 static enum radio_personality boot_chord_personality(void)
 {
 	uint32_t buttons;
+	int slot;
+
+	/* the chord was handled before the reboot into Bluetooth mode: keep its request */
+	if(HARDWARE_BLE_REQUEST_VALID((uint8_t)nrf_power_gpregret_get(NRF_POWER, 1)))
+	{
+		ble_chord_handled = true;
+		return RADIO_PERSONALITY_BLE;
+	}
 
 	k_sleep(K_MSEC(BOOT_CHORD_SETTLE_MS));
 	buttons = hardware_read_buttons();
 
-	/* BLE wins the three-button chord so A+B also opens its pairing window.
-	 * B + RB (stock) or B + LB: Bluetooth and its pairing window, kept over the
-	 * reboot into Bluetooth mode (the window opened only with A + B before, so
-	 * the stock chord switched modes but never paired, and holding Steam for it
-	 * switched the controller off after 5 s). */
-	if(chord_pressed(buttons, CONTROLLER_BUTTON_RIGHT_SHOULDER, CONTROLLER_BUTTON_B) ||
-	   chord_pressed(buttons, CONTROLLER_BUTTON_LEFT_SHOULDER, CONTROLLER_BUTTON_B))
+	slot = ble_chord_slot(buttons);
+	if(slot >= 0)
 	{
-		nrf_power_gpregret_set(NRF_POWER, 1, HARDWARE_PAIRING_GPREGRET);
+		bool pair = ble_chord_hold(slot);
+
+		nrf_power_gpregret_set(NRF_POWER, 1, HARDWARE_BLE_REQUEST(slot, pair));
+		ble_chord_handled = true;
 		return RADIO_PERSONALITY_BLE;
 	}
 	nrf_power_gpregret_set(NRF_POWER, 1, 0);
@@ -109,7 +169,7 @@ static bool factory_reset_chord(uint32_t buttons)
 	return (buttons & mask) == mask;
 }
 
-static void factory_reset_feedback(uint8_t r, uint8_t g, uint8_t b)
+static void boot_led(uint8_t r, uint8_t g, uint8_t b)
 {
 #if CONFIG_IBEX_RGBW_LED
 	rgbw_led_set((struct rgbw_color){ r, g, b, 0 });
@@ -132,7 +192,7 @@ static void boot_factory_reset_check(void)
 	}
 	LOG_INF("settings reset chord held; keep holding to confirm");
 	/* detected: orange LED + pairing chime */
-	factory_reset_feedback(255, 80, 0);
+	boot_led(255, 80, 0);
 	(void)haptics_play_system_sound(HAPTICS_SOUND_PAIRING);
 	start = k_uptime_get();
 	while(k_uptime_get() - start < FACTORY_RESET_HOLD_MS)
@@ -142,23 +202,23 @@ static void boot_factory_reset_check(void)
 		/* blink orange while counting down */
 		if(((k_uptime_get() - start) / 250) % 2)
 		{
-			factory_reset_feedback(0, 0, 0);
+			boot_led(0, 0, 0);
 		}
 		else
 		{
-			factory_reset_feedback(255, 80, 0);
+			boot_led(255, 80, 0);
 		}
 		if(!factory_reset_chord(hardware_read_buttons()))
 		{
 			LOG_INF("settings reset chord released early: cancelled");
-			factory_reset_feedback(0, 0, 0);
+			boot_led(0, 0, 0);
 			return;
 		}
 	}
 	n = valve_settings_factory_reset();
 	LOG_INF("settings reset done (%d)", n);
 	/* done: red LED + paired chime, then reboot */
-	factory_reset_feedback(255, 0, 0);
+	boot_led(255, 0, 0);
 	(void)haptics_play_system_sound(HAPTICS_SOUND_PAIRED);
 	for(int i = 0; i < 10; ++i)
 	{
@@ -646,7 +706,10 @@ int main(void)
 
 	LOG_INF("SC26re started in %s mode", radio_personality_name());
 	/* stock power-on / connection chime (also after "continue wireless" reboots, like OFW) */
-	(void)haptics_play_system_sound(HAPTICS_SOUND_POWER_ON);
+	if(!ble_chord_handled) /* the Bluetooth chord already chimed */
+	{
+		(void)haptics_play_system_sound(HAPTICS_SOUND_POWER_ON);
+	}
 	(void)ibex_setting_get(SETTING_SLEEP_INACTIVITY_TIMEOUT, &inactivity_timeout_seconds);
 	last_activity_ms = k_uptime_get();
 

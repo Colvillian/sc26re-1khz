@@ -23,6 +23,7 @@
 #include "valve_feature.h"
 #include "valve_hid_report_map.h"
 #include "valve_identity.h"
+#include "sc26re_cfg.h"
 
 #if defined(CONFIG_BT_BAS)
 #include <zephyr/bluetooth/services/bas.h>
@@ -115,6 +116,9 @@ static bool ble_pairing_chime_played;
 static bool ble_restart_after_recycle;
 static bool ble_advertising_suspended;
 static uint8_t ble_identity;
+static uint8_t ble_slot;          /* 0 right, 1 left */
+static bool ble_slot_from_chord;
+static bool ble_slot_cleared;
 static int64_t ble_pairing_deadline_ms;
 static struct bt_conn *active_conn;
 static uint32_t ble_subscriptions;
@@ -677,38 +681,42 @@ static void remember_bond(const struct bt_bond_info *info, void *user_data)
 	*(bool *)user_data = true;
 }
 
+static bool identity_has_bond(uint8_t id)
+{
+	bool has_bond = false;
+
+	bt_foreach_bond(id, remember_bond, &has_bond);
+	return has_bond;
+}
+
+/* Bluetooth slots: right = identity 1, left = identity 2 (Valve's identities; 0 is unused).
+ * The boot chord picks the slot, otherwise the slot used last (sc26re/bt_slot). */
 static int select_valve_identity(uint8_t *selected_id)
 {
 	bt_addr_le_t identities[CONFIG_BT_ID_MAX];
 	size_t identity_count = ARRAY_SIZE(identities);
+	uint8_t id;
 
 	bt_id_get(identities, &identity_count);
 	while(identity_count < VALVE_IDENTITY_COUNT)
 	{
-		int id = bt_id_create(NULL, NULL);
+		int created = bt_id_create(NULL, NULL);
 
-		if(id < 0)
+		if(created < 0)
 		{
-			return id;
+			return created;
 		}
 		identity_count++;
 	}
 
-	for(uint8_t id = 1; id < VALVE_IDENTITY_COUNT; ++id)
+	id = 1U + ble_slot;
+	if(!ble_slot_from_chord && !identity_has_bond(id) && identity_has_bond(3U - id))
 	{
-		bool has_bond = false;
-
-		bt_foreach_bond(id, remember_bond, &has_bond);
-		if(has_bond)
-		{
-			*selected_id = id;
-			LOG_INF("using bonded Bluetooth identity %u", id);
-			return 0;
-		}
+		/* a bond from before the slots (or from the stock firmware) on the other identity */
+		id = 3U - id;
 	}
-
-	*selected_id = 1;
-	LOG_INF("no existing Valve-style bond; using Bluetooth identity 1");
+	*selected_id = id;
+	LOG_INF("Bluetooth slot %s (identity %u)", id == 1U ? "right" : "left", id);
 	return 0;
 }
 
@@ -1212,9 +1220,23 @@ int transport_ble_init(void)
 	}
 	if(!ble_pairing_mode_initialized)
 	{
-		bool pairing_requested = hardware_pairing_chord_pressed();
+		uint8_t slot = 0U;
+		bool pairing_requested = false;
 
-		bledbg_chord = pairing_requested ? 1U : 0U;
+		ble_slot_from_chord = hardware_take_ble_request(&slot, &pairing_requested);
+		if(ble_slot_from_chord)
+		{
+			ble_slot = slot;
+			if(sc26re_cfg_get(SC26RE_CFG_BT_SLOT) != (int16_t)slot)
+			{
+				(void)sc26re_cfg_set(SC26RE_CFG_BT_SLOT, (int16_t)slot, true);
+			}
+		}
+		else
+		{
+			ble_slot = sc26re_cfg_get(SC26RE_CFG_BT_SLOT) != 0 ? 1U : 0U;
+		}
+		bledbg_chord = ble_slot_from_chord ? (pairing_requested ? 2U : 1U) : 0U;
 
 		atomic_set(&ble_pairing_allowed, pairing_requested ? 1 : 0);
 		ble_pairing_deadline_ms =
@@ -1258,6 +1280,17 @@ int transport_ble_init(void)
 	if(err)
 	{
 		goto out;
+	}
+	if(atomic_get(&ble_pairing_allowed) != 0 && !ble_slot_cleared)
+	{
+		ble_slot_cleared = true;
+		/* Pairing mode (boot chord) starts the slot over: the bonds of the identity we
+		 * advertise on are deleted. A host that forgot the pad pairs again as a new host;
+		 * with its old bond still here Zephyr refuses the new pairing ("authentication
+		 * requirements"), and overwriting bonds is kept off on purpose (BUILD_ASSERT above). */
+		int unpair_err = bt_unpair(selected_id, NULL);
+
+		LOG_INF("pairing mode: bonds on identity %u cleared: %d", selected_id, unpair_err);
 	}
 
 	k_mutex_lock(&ble_state_mutex, K_FOREVER);
