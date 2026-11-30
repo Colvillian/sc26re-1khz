@@ -411,7 +411,10 @@ static void settle_motion(struct controller_report *r)
 
 	if(!settling)
 	{
-		if(r->accel_x != 0 || r->accel_y != 0 || r->accel_z != 0)
+		/* only a good reading is kept: right after the motion sensor (re)starts its first
+		 * samples are off too (fwtest v51.13: 0.52 g held for the whole window after each
+		 * range change, kept from the restart just before it) */
+		if(!bad)
 		{
 			settle_good[0] = r->accel_x;
 			settle_good[1] = r->accel_y;
