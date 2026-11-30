@@ -125,6 +125,33 @@ static uint32_t ble_subscriptions;
 static bool ble_disconnect_pending;
 static atomic_t ble_pairing_allowed;
 /* sc26re/bledbg: why pairing fails (v51.12 BT pairing report) */
+/* sc26re/blelink: what the host gives us and how many reports get through */
+static uint32_t blelink_ok, blelink_busy, blelink_err, blelink_active_ms;
+static int64_t blelink_last_ms;
+
+static void blelink_count(int err)
+{
+	int64_t now = k_uptime_get();
+
+	if(err == 0)
+	{
+		blelink_ok++;
+	}
+	else if(err == -ENOMEM || err == -EAGAIN || err == -ENOBUFS)
+	{
+		blelink_busy++;
+	}
+	else
+	{
+		blelink_err++;
+	}
+	if(blelink_last_ms != 0 && now - blelink_last_ms < 100)
+	{
+		blelink_active_ms += (uint32_t)(now - blelink_last_ms);
+	}
+	blelink_last_ms = now;
+}
+
 static uint32_t bledbg_accept, bledbg_rejected, bledbg_failed, bledbg_complete;
 static uint8_t bledbg_last_reason = 0xFF, bledbg_chord;
 static uint32_t input_no_subscription_logs;
@@ -1514,6 +1541,7 @@ int transport_ble_send(const struct controller_report *report)
 		fill_state_report(&input_45, report);
 		err = bt_gatt_notify(snapshot.conn, &hog_service.attrs[VALVE_BLE_STATE_INPUT_ATTR],
 		                     input_45.data, input_45.size);
+		blelink_count(err);
 		if(!err)
 		{
 			input_45_reports_sent++;
@@ -1535,6 +1563,7 @@ int transport_ble_send(const struct controller_report *report)
 	fill_state_report(&input_42, report);
 	err = bt_gatt_notify(snapshot.conn, &hog_service.attrs[VALVE_PRIMARY_INPUT_ATTR], input_42.data,
 	                     input_42.size);
+	blelink_count(err);
 
 	if(!err)
 	{
@@ -1661,6 +1690,36 @@ static void bledbg_count_bond(const struct bt_bond_info *info, void *user_data)
 {
 	ARG_UNUSED(info);
 	(*(uint8_t *)user_data)++;
+}
+
+void transport_ble_link_debug(uint8_t out[32])
+{
+	struct ble_connection_snapshot snapshot = ble_connection_snapshot_take();
+	struct bt_conn_info info;
+
+	memset(out, 0, 32);
+	if(snapshot.conn != NULL)
+	{
+		if(bt_conn_get_info(snapshot.conn, &info) == 0)
+		{
+			out[0] = 1U;
+			sys_put_le32(info.le.interval_us, &out[4]);
+			sys_put_le16(info.le.latency, &out[8]);
+			sys_put_le16(info.le.timeout, &out[10]);
+			out[1] = info.le.phy->tx_phy;
+			out[2] = info.le.phy->rx_phy;
+			sys_put_le16(info.le.data_len->tx_max_len, &out[12]);
+			sys_put_le16(info.le.data_len->rx_max_len, &out[14]);
+		}
+		sys_put_le16(bt_gatt_get_mtu(snapshot.conn), &out[16]);
+		out[3] = (uint8_t)snapshot.subscriptions;
+		bt_conn_unref(snapshot.conn);
+	}
+	sys_put_le32(blelink_ok, &out[18]);
+	sys_put_le32(blelink_busy, &out[22]);
+	sys_put_le32(blelink_err, &out[26]);
+	/* the time reports were being sent (gaps over 100 ms left out), in 10 ms */
+	sys_put_le16((uint16_t)MIN(blelink_active_ms / 10U, 0xFFFFU), &out[30]);
 }
 
 void transport_ble_debug(uint8_t out[32])

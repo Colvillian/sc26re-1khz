@@ -643,6 +643,15 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 32;
 		return true;
 	}
+	if(strcmp(path, "sc26re/blelink") == 0 && capacity >= 32)
+	{
+		/* Bluetooth link: connected, tx/rx PHY, subscriptions; interval us (le32), peripheral
+		 * latency, timeout, LL tx/rx data length, ATT MTU (le16); reports sent / host busy /
+		 * other errors (le32), time spent sending in 10 ms (le16) */
+		transport_ble_link_debug(buf);
+		*len = 32;
+		return true;
+	}
 	if(strcmp(path, "sc26re/esbdbg") == 0 && capacity >= 32)
 	{
 		/* Puck frames since power-on (le32): received empty / routine poll / other, dropped

@@ -165,6 +165,7 @@ bool transport_ble_connected(void);
 bool transport_ble_pairing_window_open(void);
 /* Bluetooth pairing diagnostics (sc26re/bledbg) */
 void transport_ble_debug(uint8_t out[32]);
+void transport_ble_link_debug(uint8_t out[32]);
 
 bool transport_usb_attached(void);
 void transport_usb_feature_debug(uint8_t out[28]);
