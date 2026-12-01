@@ -223,6 +223,15 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 		ble_tx_burst_end();
 	}
 	k_spin_unlock(&ble_tx_lock, key);
+	/* spread the reports over the interval; a button change goes at once. Checked first: a
+	 * report that is simply not due yet says nothing about the link (with the loop running
+	 * every millisecond, counting those as "full" pulled the depth down to 1: 204 reports/s) */
+	if(!buttons_changed && now - ble_tx_last_sent_us < ble_tx_interval_us / ble_tx_depth)
+	{
+		blelink2_paced++;
+		ble_input_held = true;
+		return -EAGAIN;
+	}
 	/*
 	 * The depth follows the host: reports still in flight when the next one is due mean the
 	 * host takes fewer per event than we offer (they would go out one interval late): one
@@ -237,13 +246,6 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 			ble_tx_depth--;
 			ble_tx_last_down_us = now;
 		}
-		ble_input_held = true;
-		return -EAGAIN;
-	}
-	/* spread the reports over the interval; a button change goes at once */
-	if(!buttons_changed && now - ble_tx_last_sent_us < ble_tx_interval_us / ble_tx_depth)
-	{
-		blelink2_paced++;
 		ble_input_held = true;
 		return -EAGAIN;
 	}
