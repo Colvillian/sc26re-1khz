@@ -1438,8 +1438,8 @@ int valve_settings_delete(const char *path)
 
 /* Names are collected in batches (see the passes below), so the batch can stay small: the
  * RAM it used to take is the malloc arena the Bluetooth pairing crypto needs (prj.conf). */
-#define FACTORY_RESET_MAX_KEYS 16
-#define FACTORY_RESET_MAX_PASSES 64
+#define FACTORY_RESET_MAX_KEYS 8
+#define FACTORY_RESET_MAX_PASSES 128
 #define FACTORY_RESET_KEY_MAX 64
 
 struct factory_reset_collect
