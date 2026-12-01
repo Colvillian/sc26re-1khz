@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="manifest" href="manifest.webmanifest"><script>if("serviceWorker" in navigator&&location.protocol!=="file:"&&!window.sc26reApp)navigator.serviceWorker.register("sw.js").catch(()=>{});</script>
+<link rel="manifest" href="manifest.webmanifest"><script src="hidfeat.js"></script>
+<script>if("serviceWorker" in navigator&&location.protocol!=="file:"&&!window.sc26reApp)navigator.serviceWorker.register("sw.js").catch(()=>{});</script>
 <title>SC2 Report Meter</title>
 <style>
   :root{--bg:#0e1420;--panel:#161f30;--panel2:#1d283c;--edge:#2b3850;--ink:#e6edf7;--muted:#90a0ba;--accent:#4ea1ff;--accent2:#7cc4ff;--ok:#3fd07f;--warn:#ffb347;--err:#ff6b6b;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;}
@@ -256,10 +257,10 @@
     <div class="lbl" style="margin-top:12px">Quaternion fields show
       <select id="qmode" style="margin-left:6px">
         <option value="imu">IMU quaternion (normal firmware)</option>
-        <option value="cap">Raw capsense — *_capsense_dbg firmware</option>
+        <option value="cap">Raw capsense — capsense test firmware (not released)</option>
         <option value="tp">Trackpad controller counters — *_tp*_dbg firmware</option>
         <option value="tpt">Trackpad timing µs — *_tptiming_dbg firmware</option>
-        <option value="puck">Puck link counters — *_puck_dbg firmware</option>
+        <option value="puck">Puck link counters — Puck test firmware (not released)</option>
         <option value="hap">Haptic + feature (Steam command) log — *_haptics_dbg firmware</option>
         <option value="trg">Trigger raw + calibration — *_trigger_dbg firmware</option>
         <option value="pcm">PCM haptic stream counters — *_pcm_dbg firmware</option>
