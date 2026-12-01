@@ -290,6 +290,15 @@ void hardware_wait_for_change(void)
 		wait_until_deadline(CONFIG_IBEX_ESB_REPORT_POLL_US);
 		return;
 	}
+	if(transport_ble_connected())
+	{
+		/* Bluetooth: every millisecond like the Puck. A motion sensor sample does not wake
+		 * the loop (only buttons and the stick/pad frames do), so with the 4 ms wait below
+		 * the gyro went out at 250 samples/s however much the link could take. The
+		 * Bluetooth side spreads and limits what it sends (transport_ble.c). */
+		wait_until_deadline(1000U);
+		return;
+	}
 	(void)k_sem_take(&input_changed, K_MSEC(HARDWARE_REPORT_POLL_MS));
 }
 
