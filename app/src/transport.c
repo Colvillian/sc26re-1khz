@@ -114,6 +114,14 @@ __weak void transport_ble_link_debug(uint8_t out[32])
 {
 	memset(out, 0, 32);
 }
+__weak void transport_ble_link2_debug(uint8_t out[32])
+{
+	memset(out, 0, 32);
+}
+__weak bool transport_ble_input_held(void)
+{
+	return false;
+}
 
 __weak void transport_esb_rx_debug(uint8_t out[32])
 {

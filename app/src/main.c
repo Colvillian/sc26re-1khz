@@ -904,7 +904,8 @@ int main(void)
 			}
 			xinput_neutral_pad(&current);
 		}
-		bool changed = first || memcmp(&current, &previous, sizeof(current)) != 0;
+		bool changed = first || memcmp(&current, &previous, sizeof(current)) != 0 ||
+		               transport_ble_input_held();
 		bool refresh_due = k_uptime_get() - last_input_sent >= INPUT_REFRESH_MS;
 		/* OFW uses each full-state ESB report as the container boundary for lizard
 		 * reports produced by the preceding input sample. */

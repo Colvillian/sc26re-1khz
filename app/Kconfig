@@ -146,6 +146,14 @@ config IBEX_HWTEST
 	  10 s, stopped by the Steam button) and reads back the remapper's
 	  output. Turn off for release builds.
 
+config SC26RE_DIAG
+	bool "Diagnostic counters for testing (test builds only, off for releases)"
+	default y if IBEX_HWTEST
+	help
+	  Settings paths with counters used while testing (Bluetooth and Puck
+	  link details, USB feature traffic, haptics, IMU mode, boot trace).
+	  Releases leave them out.
+
 config IBEX_ANALOG_STAY_POWERED_ON_USB
 	bool "Keep the stick/trigger supply on between scans while on USB"
 	default y

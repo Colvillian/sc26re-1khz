@@ -125,9 +125,167 @@ static uint32_t ble_subscriptions;
 static bool ble_disconnect_pending;
 static atomic_t ble_pairing_allowed;
 /* sc26re/bledbg: why pairing fails (v51.12 BT pairing report) */
+/*
+ * Input reports go out without blocking and without piling up. bt_gatt_notify() from the
+ * report loop waited (K_FOREVER) for an ATT buffer: the loop ran at the link's pace and up to
+ * 8 reports could sit queued, the newest one sent last. Now at most ble_tx_depth reports are
+ * in flight; the depth follows what the host takes in one connection event (the completions
+ * that come in together), and the reports are spread over the interval instead of going out
+ * back to back right after an event.
+ */
+#define BLE_TX_DEPTH_MAX 6U
+#define BLE_TX_BURST_GAP_US 1500U /* completions closer than this belong to one event */
+static atomic_t ble_tx_in_flight;
+static struct k_spinlock ble_tx_lock; /* the burst state: completions come from the BT thread */
+static bool ble_input_held; /* the last report was held back: the loop sends it again */
+static uint8_t ble_tx_depth = 2U;
+static uint8_t ble_tx_burst, ble_tx_burst_max;
+static uint16_t ble_tx_clear_run;
+static uint32_t ble_tx_last_down_us;
+static uint32_t ble_tx_last_done_us, ble_tx_last_sent_us;
+static uint32_t ble_tx_interval_us = 7500U;
+/* sc26re/blelink2 */
+static uint32_t blelink2_done, blelink2_paced, blelink2_full, blelink2_burst_sum, blelink2_bursts;
+static uint32_t blelink2_last_interval_us;
+static uint16_t blelink2_last_tx_len;
+static uint8_t blelink2_last_phy;
+static uint8_t blelink2_phy_requests, blelink2_phy_updates; /* asked for 2M, PHY changes */
+static uint32_t blelink2_lizard_sent, blelink2_lizard_held; /* mouse and keyboard */
+
+static uint32_t ble_now_us(void)
+{
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+static void ble_tx_burst_end(void)
+{
+	if(ble_tx_burst == 0U)
+	{
+		return;
+	}
+	blelink2_burst_sum += ble_tx_burst;
+	blelink2_bursts++;
+	ble_tx_burst_max = MAX(ble_tx_burst_max, ble_tx_burst);
+	ble_tx_burst = 0U;
+}
+
+static void ble_tx_done(struct bt_conn *conn, void *user_data)
+{
+	uint32_t now = ble_now_us();
+
+	k_spinlock_key_t key = k_spin_lock(&ble_tx_lock);
+
+	ARG_UNUSED(conn);
+	ARG_UNUSED(user_data);
+	if(ble_tx_burst != 0U && now - ble_tx_last_done_us > BLE_TX_BURST_GAP_US)
+	{
+		ble_tx_burst_end();
+	}
+	(void)atomic_dec(&ble_tx_in_flight);
+	ble_tx_burst++;
+	ble_tx_last_done_us = now;
+	blelink2_done++;
+	k_spin_unlock(&ble_tx_lock, key);
+}
+
+static void ble_state_done(void);
+
+static void ble_lizard_state_tx_done(struct bt_conn *conn, void *user_data)
+{
+	ble_state_done();
+	ble_tx_done(conn, user_data);
+}
+
+static void ble_tx_reset(void)
+{
+	atomic_set(&ble_tx_in_flight, 0);
+	ble_tx_depth = 2U;
+	ble_tx_burst = 0U;
+	ble_tx_clear_run = 0U;
+}
+
+/* one input report, or -EAGAIN when it should wait (the report loop just goes on) */
+static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *attr, const uint8_t *data,
+                            uint16_t len, bool buttons_changed)
+{
+	struct bt_gatt_notify_params params = {
+		.attr = attr,
+		.data = data,
+		.len = len,
+		.func = ble_tx_done,
+	};
+	uint32_t now = ble_now_us();
+	k_spinlock_key_t key = k_spin_lock(&ble_tx_lock);
+	int err;
+
+	if(ble_tx_burst != 0U && now - ble_tx_last_done_us > BLE_TX_BURST_GAP_US)
+	{
+		ble_tx_burst_end();
+	}
+	k_spin_unlock(&ble_tx_lock, key);
+	/*
+	 * The depth follows the host: reports still in flight when the next one is due mean the
+	 * host takes fewer per event than we offer (they would go out one interval late): one
+	 * less, at most every 100 ms. A long run without that: try one more.
+	 */
+	if((uint32_t)atomic_get(&ble_tx_in_flight) >= ble_tx_depth)
+	{
+		blelink2_full++;
+		ble_tx_clear_run = 0U;
+		if(ble_tx_depth > 1U && now - ble_tx_last_down_us > 100000U)
+		{
+			ble_tx_depth--;
+			ble_tx_last_down_us = now;
+		}
+		ble_input_held = true;
+		return -EAGAIN;
+	}
+	/* spread the reports over the interval; a button change goes at once */
+	if(!buttons_changed && now - ble_tx_last_sent_us < ble_tx_interval_us / ble_tx_depth)
+	{
+		blelink2_paced++;
+		ble_input_held = true;
+		return -EAGAIN;
+	}
+	(void)atomic_inc(&ble_tx_in_flight);
+	err = bt_gatt_notify_cb(conn, &params);
+	if(err)
+	{
+		(void)atomic_dec(&ble_tx_in_flight);
+		return err;
+	}
+	ble_tx_last_sent_us = now;
+	ble_input_held = false;
+	if(++ble_tx_clear_run >= 200U)
+	{
+		ble_tx_clear_run = 0U;
+		ble_tx_depth = MIN(ble_tx_depth + 1U, BLE_TX_DEPTH_MAX);
+	}
+	return 0;
+}
+
+bool transport_ble_input_held(void)
+{
+	return ble_input_held && active_conn != NULL;
+}
+
 /* sc26re/blelink: what the host gives us and how many reports get through */
 static uint32_t blelink_ok, blelink_busy, blelink_err, blelink_active_ms;
+static uint32_t ble_last_buttons;
 static int64_t blelink_last_ms;
+
+static void blelink_note_link(struct bt_conn *conn)
+{
+	struct bt_conn_info info;
+
+	if(bt_conn_get_info(conn, &info) == 0)
+	{
+		blelink2_last_interval_us = info.le.interval_us;
+		ble_tx_interval_us = MAX(info.le.interval_us, 1250U);
+		blelink2_last_tx_len = info.le.data_len->tx_max_len;
+		blelink2_last_phy = info.le.phy->tx_phy;
+	}
+}
 
 static void blelink_count(int err)
 {
@@ -178,13 +336,6 @@ static void ble_state_done(void)
 	{
 		(void)atomic_dec(&ble_state_pending);
 	}
-}
-
-static void ble_state_sent(struct bt_conn *conn, void *user_data)
-{
-	ARG_UNUSED(conn);
-	ARG_UNUSED(user_data);
-	ble_state_done();
 }
 
 int32_t transport_ble_input_idle_ms(void)
@@ -548,21 +699,32 @@ static int ble_lizard_input_queue_drain(struct bt_conn *conn, uint32_t subscript
 		}
 		else
 		{
-			memcpy(report->data, entry.data, entry.len);
-			if(entry.state)
-			{
-				struct bt_gatt_notify_params np = {
-					.attr = &hog_service.attrs[attr_index],
-					.data = report->data,
-					.len = report->size,
-					.func = ble_state_sent, /* on air: start the release spacing */
-				};
+			struct bt_gatt_notify_params np = {
+				.attr = &hog_service.attrs[attr_index],
+				.data = report->data,
+				.len = report->size,
+				/* keys and clicks: on air starts the release spacing */
+				.func = entry.state ? ble_lizard_state_tx_done : ble_tx_done,
+			};
 
-				err = bt_gatt_notify_cb(conn, &np);
+			/* mouse and keyboard share the reports in flight with the pad reports and go
+			 * first; with the budget used up they wait in the queue (never block the loop) */
+			if((uint32_t)atomic_get(&ble_tx_in_flight) >= ble_tx_depth)
+			{
+				blelink2_lizard_held++;
+				result = -EAGAIN;
+				break;
+			}
+			memcpy(report->data, entry.data, entry.len);
+			(void)atomic_inc(&ble_tx_in_flight);
+			err = bt_gatt_notify_cb(conn, &np);
+			if(err)
+			{
+				(void)atomic_dec(&ble_tx_in_flight);
 			}
 			else
 			{
-				err = bt_gatt_notify(conn, &hog_service.attrs[attr_index], report->data, report->size);
+				blelink2_lizard_sent++;
 			}
 		}
 
@@ -1006,8 +1168,9 @@ static void ble_connected_cb(struct bt_conn *conn, uint8_t err)
 		        info.le.interval_us % 1000);
 	}
 
-	/* 6..12 * 1.25 ms = 7.5..15 ms, latency 0, timeout 4 s */
-	const struct bt_le_conn_param fast_param = BT_LE_CONN_PARAM_INIT(6, 12, 0, 400);
+	ble_tx_reset();
+	/* 6 * 1.25 ms = 7.5 ms, the shortest Bluetooth LE allows; latency 0, timeout 4 s */
+	const struct bt_le_conn_param fast_param = BT_LE_CONN_PARAM_INIT(6, 6, 0, 400);
 	int ret = bt_conn_le_param_update(conn, &fast_param);
 
 	if(ret && ret != -EALREADY)
@@ -1016,7 +1179,28 @@ static void ble_connected_cb(struct bt_conn *conn, uint8_t err)
 	}
 	else
 	{
-		LOG_INF("requested CI 7.5-15 ms");
+		LOG_INF("requested CI 7.5 ms");
+	}
+
+	/* one report per radio packet (53 + 7 B of headers), sent on the 2 Mbit/s PHY: more
+	 * reports fit into one connection event */
+	{
+		const struct bt_conn_le_data_len_param dl = {
+			.tx_max_len = CONFIG_BT_BUF_ACL_TX_SIZE,
+			.tx_max_time = BT_GAP_DATA_TIME_MAX,
+		};
+
+		ret = bt_conn_le_data_len_update(conn, &dl);
+		if(ret)
+		{
+			LOG_WRN("data length update request failed: %d", ret);
+		}
+		blelink2_phy_requests++;
+		ret = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+		if(ret)
+		{
+			LOG_WRN("2M PHY request failed: %d", ret);
+		}
 	}
 
 	ret = bt_gatt_exchange_mtu(conn, &mtu_exchange_params);
@@ -1049,6 +1233,12 @@ static void ble_security_changed_cb(struct bt_conn *conn, bt_security_t level,
 		else
 		{
 			LOG_DBG("security changed: id=%u level=%u", info.id, level);
+			if(info.le.phy->tx_phy != BT_GAP_LE_PHY_2M)
+			{
+				/* hosts turn down LL procedures while encryption starts: ask again now */
+				blelink2_phy_requests++;
+				(void)bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+			}
 		}
 	}
 	else if(err)
@@ -1221,11 +1411,20 @@ bool transport_ble_connected(void)
 	return connected;
 }
 
+static void ble_phy_updated_cb(struct bt_conn *conn, struct bt_conn_le_phy_info *param)
+{
+	ARG_UNUSED(conn);
+	blelink2_phy_updates++;
+	blelink2_last_phy = param->tx_phy;
+	LOG_INF("PHY tx %u rx %u", param->tx_phy, param->rx_phy);
+}
+
 BT_CONN_CB_DEFINE(ble_conn_cbs) = {
 	.connected = ble_connected_cb,
 	.disconnected = ble_disconnected_cb,
 	.recycled = ble_recycled_cb,
 	.le_param_updated = ble_param_updated_cb,
+	.le_phy_updated = ble_phy_updated_cb,
 #if defined(CONFIG_BT_SMP)
 	.security_changed = ble_security_changed_cb,
 #endif
@@ -1539,9 +1738,22 @@ int transport_ble_send(const struct controller_report *report)
 	if((snapshot.subscriptions & BLE_SUBSCRIPTION_STATE) != 0U)
 	{
 		fill_state_report(&input_45, report);
-		err = bt_gatt_notify(snapshot.conn, &hog_service.attrs[VALVE_BLE_STATE_INPUT_ATTR],
-		                     input_45.data, input_45.size);
+		err = ble_notify_input(snapshot.conn, &hog_service.attrs[VALVE_BLE_STATE_INPUT_ATTR],
+		                       input_45.data, input_45.size, report->buttons != ble_last_buttons);
+		if(err == -EAGAIN)
+		{
+			bt_conn_unref(snapshot.conn);
+			return -EAGAIN;
+		}
 		blelink_count(err);
+		if(!err)
+		{
+			ble_last_buttons = report->buttons;
+			if((blelink_ok & 0xFFU) == 1U)
+			{
+				blelink_note_link(snapshot.conn);
+			}
+		}
 		if(!err)
 		{
 			input_45_reports_sent++;
@@ -1561,9 +1773,22 @@ int transport_ble_send(const struct controller_report *report)
 	}
 
 	fill_state_report(&input_42, report);
-	err = bt_gatt_notify(snapshot.conn, &hog_service.attrs[VALVE_PRIMARY_INPUT_ATTR], input_42.data,
-	                     input_42.size);
+	err = ble_notify_input(snapshot.conn, &hog_service.attrs[VALVE_PRIMARY_INPUT_ATTR], input_42.data,
+	                       input_42.size, report->buttons != ble_last_buttons);
+	if(err == -EAGAIN)
+	{
+		bt_conn_unref(snapshot.conn);
+		return -EAGAIN;
+	}
 	blelink_count(err);
+	if(!err)
+	{
+		ble_last_buttons = report->buttons;
+		if((blelink_ok & 0xFFU) == 1U)
+		{
+			blelink_note_link(snapshot.conn);
+		}
+	}
 
 	if(!err)
 	{
@@ -1690,6 +1915,24 @@ static void bledbg_count_bond(const struct bt_bond_info *info, void *user_data)
 {
 	ARG_UNUSED(info);
 	(*(uint8_t *)user_data)++;
+}
+
+void transport_ble_link2_debug(uint8_t out[32])
+{
+	memset(out, 0, 32);
+	sys_put_le32(blelink2_last_interval_us, &out[0]);
+	sys_put_le16(blelink2_last_tx_len, &out[4]);
+	out[6] = blelink2_last_phy;
+	out[7] = ble_tx_depth;
+	out[8] = ble_tx_burst_max;
+	out[9] = (uint8_t)atomic_get(&ble_tx_in_flight);
+	out[10] = blelink2_phy_requests;
+	out[11] = blelink2_phy_updates;
+	sys_put_le32(blelink2_done, &out[12]);
+	sys_put_le32(blelink2_paced, &out[16]);
+	sys_put_le32(blelink2_full, &out[20]);
+	sys_put_le32(blelink2_lizard_sent, &out[24]);
+	sys_put_le32(blelink2_lizard_held, &out[28]);
 }
 
 void transport_ble_link_debug(uint8_t out[32])
