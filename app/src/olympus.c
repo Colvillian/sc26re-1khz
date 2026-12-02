@@ -1393,6 +1393,44 @@ static void olympus_irq_changed(const struct device *port, struct gpio_callback 
 	k_sem_give(&olympus_irq_sem);
 }
 
+/*
+ * tp_rate: the frame period the coprocessor runs at (1 = as fast as it can, ~305 frames/s
+ * touched; 4 = stock, 250/s). Applied by rewriting the global config while it runs, the same
+ * record the init writes last; the One Euro filter follows the measured interval either way.
+ */
+static uint16_t olympus_applied_period = CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS;
+
+static void olympus_apply_frame_period(void)
+{
+	uint16_t want = (uint16_t)sc26re_cfg_get(SC26RE_CFG_TP_RATE);
+
+	if(want == olympus_applied_period || want < 1U || want > 4U)
+	{
+		return;
+	}
+	k_mutex_lock(&olympus_io_mutex, K_FOREVER);
+	sys_put_le16(want, olympus_active_config.frame_period_ms_le);
+	int err = olympus_write_register(OLYMPUS_GLOBAL_BASE,
+	                                 (const uint8_t *)&olympus_active_config,
+	                                 sizeof(olympus_active_config));
+	k_mutex_unlock(&olympus_io_mutex);
+	if(err)
+	{
+		LOG_WRN("frame period %u ms not applied: %d", want, err);
+		sys_put_le16(olympus_applied_period, olympus_active_config.frame_period_ms_le);
+		return;
+	}
+	olympus_applied_period = want;
+	LOG_INF("trackpad frame period %u ms", want);
+}
+
+void olympus_rate_debug(uint8_t out[8])
+{
+	memset(out, 0, 8);
+	out[0] = (uint8_t)olympus_applied_period;
+	sys_put_le32(olympus_frame_count, &out[4]);
+}
+
 static void olympus_thread_entry(void *unused1, void *unused2, void *unused3)
 {
 	ARG_UNUSED(unused1);
@@ -1402,6 +1440,7 @@ static void olympus_thread_entry(void *unused1, void *unused2, void *unused3)
 	for(;;)
 	{
 		(void)k_sem_take(&olympus_irq_sem, K_MSEC(20));
+		olympus_apply_frame_period();
 #if CONFIG_IBEX_OLYMPUS_DEBUG_IN_QUAT
 		atomic_inc(&dbg_wakes);
 #endif

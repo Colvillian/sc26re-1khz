@@ -147,7 +147,7 @@ struct olympus_u16_config
 	uint8_t value_le[2];
 };
 
-static const struct olympus_global_config olympus_active_config = {
+static struct olympus_global_config olympus_active_config = {
 	.enable = 1,
 	.frame_period_ms_le = OLYMPUS_LE16(CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS),
 	.persist = 0,

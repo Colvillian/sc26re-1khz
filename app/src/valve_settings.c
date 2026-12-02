@@ -667,6 +667,13 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 32;
 		return true;
 	}
+	if(strcmp(path, "sc26re/tprate") == 0 && capacity >= 8)
+	{
+		/* [0] applied trackpad frame period (ms), le32 [4] frames read since boot */
+		olympus_rate_debug(buf);
+		*len = 8;
+		return true;
+	}
 	if(strcmp(path, "sc26re/hang") == 0 && capacity >= 12)
 	{
 		/* the watchdog reset before this boot: [0] valid, [1] main loop stage, le32 [4]

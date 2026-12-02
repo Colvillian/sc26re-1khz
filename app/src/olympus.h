@@ -48,6 +48,7 @@ int olympus_init(void);
 #define OLYMPUS_CAPSENSE_SIZE 6
 void olympus_capsense_get_user(uint8_t out[OLYMPUS_CAPSENSE_SIZE]);
 void olympus_capsense_get(uint8_t out[OLYMPUS_CAPSENSE_SIZE]);
+void olympus_rate_debug(uint8_t out[8]);
 int olympus_capsense_set(const uint8_t *data, size_t len);
 int olympus_capsense_save(void);
 /* trackpad pressure calibration: 1 untouched, 2 pressed hard, 3 save (others cancel) */
