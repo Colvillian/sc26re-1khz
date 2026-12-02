@@ -136,6 +136,11 @@ static atomic_t ble_pairing_allowed;
 #define BLE_TX_DEPTH_MAX 6U
 #define BLE_TX_BURST_GAP_US 1500U /* completions closer than this belong to one event */
 static atomic_t ble_tx_in_flight;
+/* bumped at every connection: a completion from an earlier connection (it can come after the
+ * reset) must not take one off this connection's count, or it goes below zero and, read as
+ * unsigned, holds every report back for good: the pad froze after reconnecting */
+static atomic_t ble_tx_gen;
+static uint32_t blelink2_unstuck;
 static struct k_spinlock ble_tx_lock; /* the burst state: completions come from the BT thread */
 static bool ble_input_held; /* the last report was held back: the loop sends it again */
 static uint8_t ble_tx_depth = 2U;
@@ -176,12 +181,19 @@ static void ble_tx_done(struct bt_conn *conn, void *user_data)
 	k_spinlock_key_t key = k_spin_lock(&ble_tx_lock);
 
 	ARG_UNUSED(conn);
-	ARG_UNUSED(user_data);
+	if((uintptr_t)user_data != (uintptr_t)atomic_get(&ble_tx_gen))
+	{
+		k_spin_unlock(&ble_tx_lock, key);
+		return; /* from an earlier connection */
+	}
 	if(ble_tx_burst != 0U && now - ble_tx_last_done_us > BLE_TX_BURST_GAP_US)
 	{
 		ble_tx_burst_end();
 	}
-	(void)atomic_dec(&ble_tx_in_flight);
+	if(atomic_get(&ble_tx_in_flight) > 0)
+	{
+		(void)atomic_dec(&ble_tx_in_flight);
+	}
 	ble_tx_burst++;
 	ble_tx_last_done_us = now;
 	blelink2_done++;
@@ -198,6 +210,7 @@ static void ble_lizard_state_tx_done(struct bt_conn *conn, void *user_data)
 
 static void ble_tx_reset(void)
 {
+	(void)atomic_inc(&ble_tx_gen);
 	atomic_set(&ble_tx_in_flight, 0);
 	ble_tx_depth = 2U;
 	ble_tx_burst = 0U;
@@ -213,6 +226,7 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 		.data = data,
 		.len = len,
 		.func = ble_tx_done,
+		.user_data = (void *)(uintptr_t)atomic_get(&ble_tx_gen),
 	};
 	uint32_t now = ble_now_us();
 	k_spinlock_key_t key = k_spin_lock(&ble_tx_lock);
@@ -237,7 +251,15 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 	 * host takes fewer per event than we offer (they would go out one interval late): one
 	 * less, at most every 100 ms. A long run without that: try one more.
 	 */
-	if((uint32_t)atomic_get(&ble_tx_in_flight) >= ble_tx_depth)
+	if(atomic_get(&ble_tx_in_flight) > 0 && atomic_get(&ble_tx_in_flight) >= (atomic_val_t)ble_tx_depth &&
+	   now - ble_tx_last_done_us > 250000U && now - ble_tx_last_sent_us > 250000U)
+	{
+		/* nothing came back for 250 ms at 7.5-50 ms intervals: a lost completion, not a busy
+		 * host. Start counting again instead of holding the reports back for good. */
+		atomic_set(&ble_tx_in_flight, 0);
+		blelink2_unstuck++;
+	}
+	if(atomic_get(&ble_tx_in_flight) >= (atomic_val_t)ble_tx_depth)
 	{
 		blelink2_full++;
 		ble_tx_clear_run = 0U;
@@ -707,11 +729,12 @@ static int ble_lizard_input_queue_drain(struct bt_conn *conn, uint32_t subscript
 				.len = report->size,
 				/* keys and clicks: on air starts the release spacing */
 				.func = entry.state ? ble_lizard_state_tx_done : ble_tx_done,
+				.user_data = (void *)(uintptr_t)atomic_get(&ble_tx_gen),
 			};
 
 			/* mouse and keyboard share the reports in flight with the pad reports and go
 			 * first; with the budget used up they wait in the queue (never block the loop) */
-			if((uint32_t)atomic_get(&ble_tx_in_flight) >= ble_tx_depth)
+			if(atomic_get(&ble_tx_in_flight) >= (atomic_val_t)ble_tx_depth)
 			{
 				blelink2_lizard_held++;
 				result = -EAGAIN;
@@ -1926,7 +1949,7 @@ void transport_ble_link2_debug(uint8_t out[32])
 	sys_put_le16(blelink2_last_tx_len, &out[4]);
 	out[6] = blelink2_last_phy;
 	out[7] = ble_tx_depth;
-	out[8] = ble_tx_burst_max;
+	out[8] = (uint8_t)MIN(blelink2_unstuck, 255U); /* lost completions recovered */
 	out[9] = (uint8_t)atomic_get(&ble_tx_in_flight);
 	out[10] = blelink2_phy_requests;
 	out[11] = blelink2_phy_updates;
