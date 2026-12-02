@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "boot_guard.h"
 
+#include <string.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/reboot.h>
@@ -23,6 +25,32 @@ LOG_MODULE_REGISTER(boot_guard, LOG_LEVEL_INF);
 #define BOOT_GUARD_GIVE_UP_ATTEMPTS 5U
 
 static uint8_t attempts;
+
+#ifdef CONFIG_SC26RE_DIAG
+#define CRUMB_MAGIC 0xc4b0c4b0u
+static __noinit struct
+{
+	uint32_t magic;
+	uint32_t stage;
+	uint32_t uptime_ms;
+} crumb;
+static uint32_t hang_stage, hang_uptime_ms, hang_valid;
+
+void boot_crumb(uint8_t stage)
+{
+	crumb.stage = stage;
+	crumb.uptime_ms = (uint32_t)k_uptime_get();
+	crumb.magic = CRUMB_MAGIC;
+}
+
+void boot_last_hang(uint8_t out[12])
+{
+	memset(out, 0, 12);
+	out[0] = (uint8_t)hang_valid;
+	out[1] = (uint8_t)hang_stage;
+	memcpy(&out[4], &hang_uptime_ms, 4);
+}
+#endif
 static int64_t loop_since_ms = -1;
 static bool cleared;
 
@@ -55,6 +83,16 @@ void boot_guard_begin(void)
 	              (valid && (word & BOOT_GUARD_FATAL_FLAG) != 0U);
 
 	attempts = valid && failed ? (uint8_t)(word & 0xffU) : 0U;
+#ifdef CONFIG_SC26RE_DIAG
+	if((power_boot_reset_reason() & (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk)) != 0U &&
+	   crumb.magic == CRUMB_MAGIC)
+	{
+		hang_valid = 1U;
+		hang_stage = crumb.stage;
+		hang_uptime_ms = crumb.uptime_ms;
+	}
+	crumb.magic = 0U;
+#endif
 	if(attempts < UINT8_MAX)
 	{
 		attempts++;

@@ -24,6 +24,7 @@
 #include "valve_hid_report_map.h"
 #include "valve_identity.h"
 #include "sc26re_cfg.h"
+#include "boot_guard.h"
 
 #if defined(CONFIG_BT_BAS)
 #include <zephyr/bluetooth/services/bas.h>
@@ -272,7 +273,9 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 		return -EAGAIN;
 	}
 	(void)atomic_inc(&ble_tx_in_flight);
+	boot_crumb(20);
 	err = bt_gatt_notify_cb(conn, &params);
+	boot_crumb(21);
 	if(err)
 	{
 		(void)atomic_dec(&ble_tx_in_flight);
@@ -742,7 +745,9 @@ static int ble_lizard_input_queue_drain(struct bt_conn *conn, uint32_t subscript
 			}
 			memcpy(report->data, entry.data, entry.len);
 			(void)atomic_inc(&ble_tx_in_flight);
+			boot_crumb(22);
 			err = bt_gatt_notify_cb(conn, &np);
+			boot_crumb(23);
 			if(err)
 			{
 				(void)atomic_dec(&ble_tx_in_flight);
@@ -1429,7 +1434,9 @@ bool transport_ble_connected(void)
 {
 	bool connected;
 
+	boot_crumb(30);
 	k_mutex_lock(&ble_state_mutex, K_FOREVER);
+	boot_crumb(31);
 	connected =
 	    ble_started && !ble_advertising_suspended && !ble_disconnect_pending && active_conn != NULL;
 	k_mutex_unlock(&ble_state_mutex);

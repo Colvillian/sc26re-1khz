@@ -722,7 +722,9 @@ int main(void)
 #ifdef CONFIG_IBEX_HWTEST
 		uint32_t perf_c0 = k_cycle_get_32();
 #endif
+		boot_crumb(1);
 		hardware_read_report(&current);
+		boot_crumb(2);
 #ifdef CONFIG_IBEX_HWTEST
 		uint32_t perf_c1 = k_cycle_get_32();
 
@@ -953,7 +955,9 @@ int main(void)
 				hardware_haptic_pulse();
 			}
 
+			boot_crumb(3);
 			err = transport_send(&current);
+			boot_crumb(4);
 			if(err && err != -ENOTCONN)
 			{
 				LOG_WRN("report send failed: %d", err);
@@ -971,7 +975,9 @@ int main(void)
 			lizard_update(&current);
 		}
 
+		boot_crumb(5);
 		hardware_wait_for_change();
+		boot_crumb(6);
 		watchdog_feed();
 		boot_guard_loop();
 	}

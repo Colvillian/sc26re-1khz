@@ -22,6 +22,7 @@
 #include "olympus.h"
 #include "lizard.h"
 #include "sc26re_cfg.h"
+#include "boot_guard.h"
 #include "valve_feature.h"
 #include "valve_settings.h"
 #ifdef CONFIG_IBEX_HWTEST
@@ -664,6 +665,14 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		 * closed), failed, completed (le32); uptime */
 		transport_ble_debug(buf);
 		*len = 32;
+		return true;
+	}
+	if(strcmp(path, "sc26re/hang") == 0 && capacity >= 12)
+	{
+		/* the watchdog reset before this boot: [0] valid, [1] main loop stage, le32 [4]
+		 * uptime (ms) when that stage started */
+		boot_last_hang(buf);
+		*len = 12;
 		return true;
 	}
 	if(strcmp(path, "sc26re/blelink2") == 0 && capacity >= 32)

@@ -20,3 +20,15 @@ bool boot_guard_safe_mode(void);
 void boot_guard_loop(void);
 /* a required init step failed: reboot to retry, or power off after too many tries */
 void boot_guard_fatal(const char *stage, int err);
+
+/*
+ * Where the main loop was when the watchdog reset the controller (test builds): the loop and
+ * the Bluetooth send path leave a breadcrumb in retained RAM; after a watchdog reset the last
+ * one is kept for sc26re/hang.
+ */
+#ifdef CONFIG_SC26RE_DIAG
+void boot_crumb(uint8_t stage);
+void boot_last_hang(uint8_t out[12]);
+#else
+static inline void boot_crumb(uint8_t stage) { (void)stage; }
+#endif
