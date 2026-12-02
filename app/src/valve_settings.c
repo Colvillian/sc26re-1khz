@@ -667,6 +667,13 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 32;
 		return true;
 	}
+	if(strcmp(path, "sc26re/loopdbg") == 0 && capacity >= 32)
+	{
+		/* main loop stage times since the last read (boot_guard.c) */
+		boot_loop_debug(buf);
+		*len = 32;
+		return true;
+	}
 	if(strcmp(path, "sc26re/tprate") == 0 && capacity >= 8)
 	{
 		/* [0] trackpad frame period set by the firmware (ms), [1] enable and le16 [2] period as

@@ -29,6 +29,7 @@ void boot_guard_fatal(const char *stage, int err);
 #ifdef CONFIG_SC26RE_DIAG
 void boot_crumb(uint8_t stage);
 void boot_last_hang(uint8_t out[12]);
+void boot_loop_debug(uint8_t out[32]);
 #else
 static inline void boot_crumb(uint8_t stage) { (void)stage; }
 #endif

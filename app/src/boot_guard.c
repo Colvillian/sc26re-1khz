@@ -40,11 +40,47 @@ static uint32_t hang_stage, hang_uptime_ms, hang_valid;
 static uint32_t crumb_max_ms;
 static uint8_t crumb_max_stage;
 
+/* main loop timing per stage (sc26re/loopdbg): stage s runs from boot_crumb(s) to the next
+ * crumb of the main thread; sum, max and count in microseconds since the last read */
+static k_tid_t loop_thread;
+static uint32_t loop_last_cyc;
+static uint8_t loop_last_stage;
+static uint32_t loop_sum_us[7], loop_max_us[7], loop_n[7];
+static struct k_spinlock loop_lock;
+
 void boot_crumb(uint8_t stage)
 {
 	uint32_t now = (uint32_t)k_uptime_get();
 
-	if(crumb.magic == CRUMB_MAGIC && now - crumb.uptime_ms > crumb_max_ms)
+	/* main loop stages 1..6 (the main thread) only: the Bluetooth thread's stages 20+ wrote
+	 * the same crumb in between, and "now - start" ran negative (0xffffffff ms) */
+	if(stage >= 1U && stage <= 6U)
+	{
+		uint32_t cyc = k_cycle_get_32();
+
+		if(stage == 1U && loop_thread == NULL)
+		{
+			loop_thread = k_current_get();
+		}
+		if(k_current_get() == loop_thread)
+		{
+			k_spinlock_key_t key = k_spin_lock(&loop_lock);
+
+			if(loop_last_stage != 0U)
+			{
+				uint32_t us = k_cyc_to_us_floor32(cyc - loop_last_cyc);
+
+				loop_sum_us[loop_last_stage] += us;
+				loop_max_us[loop_last_stage] = MAX(loop_max_us[loop_last_stage], us);
+				loop_n[loop_last_stage]++;
+			}
+			loop_last_stage = stage;
+			loop_last_cyc = cyc;
+			k_spin_unlock(&loop_lock, key);
+		}
+	}
+	if(crumb.magic == CRUMB_MAGIC && (int32_t)(now - crumb.uptime_ms) > (int32_t)crumb_max_ms &&
+	   (int32_t)(now - crumb.uptime_ms) < 600000)
 	{
 		crumb_max_ms = now - crumb.uptime_ms;
 		crumb_max_stage = (uint8_t)crumb.stage;
@@ -52,6 +88,31 @@ void boot_crumb(uint8_t stage)
 	crumb.stage = stage;
 	crumb.uptime_ms = now;
 	crumb.magic = CRUMB_MAGIC;
+}
+
+void boot_loop_debug(uint8_t out[32])
+{
+	k_spinlock_key_t key = k_spin_lock(&loop_lock);
+
+	memset(out, 0, 32);
+	/* [0..1] passes; per stage 1..6 at 2 + 5 * (s - 1): le16 average us, le16 max us, count/16 */
+	out[0] = (uint8_t)loop_n[1];
+	out[1] = (uint8_t)(loop_n[1] >> 8);
+	for(unsigned int s = 1; s <= 6U; ++s)
+	{
+		uint8_t *o = &out[2 + 5 * (s - 1)];
+		uint32_t avg = loop_n[s] ? loop_sum_us[s] / loop_n[s] : 0U;
+
+		o[0] = (uint8_t)MIN(avg, 0xFFFFU);
+		o[1] = (uint8_t)(MIN(avg, 0xFFFFU) >> 8);
+		o[2] = (uint8_t)MIN(loop_max_us[s], 0xFFFFU);
+		o[3] = (uint8_t)(MIN(loop_max_us[s], 0xFFFFU) >> 8);
+		o[4] = (uint8_t)MIN(loop_n[s] / 16U, 255U);
+	}
+	memset(loop_sum_us, 0, sizeof(loop_sum_us));
+	memset(loop_max_us, 0, sizeof(loop_max_us));
+	memset(loop_n, 0, sizeof(loop_n));
+	k_spin_unlock(&loop_lock, key);
 }
 
 void boot_last_hang(uint8_t out[12])
