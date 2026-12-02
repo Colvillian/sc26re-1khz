@@ -45,14 +45,6 @@
 
 LOG_MODULE_REGISTER(app);
 
-static bool chord_pressed(uint32_t buttons, enum controller_button first,
-                          enum controller_button second)
-{
-	uint32_t mask = BIT(first) | BIT(second);
-
-	return (buttons & mask) == mask;
-}
-
 static bool report_has_activity(const struct controller_report *report)
 {
 	if((report->buttons & (INACTIVITY_PHYSICAL_BUTTONS | INACTIVITY_TOUCH_BUTTONS)) != 0U ||
@@ -146,8 +138,29 @@ static enum radio_personality boot_chord_personality(void)
 		return RADIO_PERSONALITY_BLE;
 	}
 	nrf_power_gpregret_set(NRF_POWER, 1, 0);
-	if(chord_pressed(buttons, CONTROLLER_BUTTON_RIGHT_SHOULDER, CONTROLLER_BUTTON_A))
+	/*
+	 * Puck boot chord, like Valve's two Puck slots: A + RB slot 1, A + LB slot 2 (the stock
+	 * firmware's ESB / ESB_ALT key chords select wireless transport 2 / 3 and chime like the
+	 * Bluetooth ones). A slot with no Puck paired is not selected: the Puck mode then uses the
+	 * slot that has one (pairing a new Puck goes through Steam, which picks the slot).
+	 */
+	if((buttons & BIT(CONTROLLER_BUTTON_A)) != 0U &&
+	   (buttons & (BIT(CONTROLLER_BUTTON_RIGHT_SHOULDER) | BIT(CONTROLLER_BUTTON_LEFT_SHOULDER))) != 0U)
 	{
+		const bool left = (buttons & BIT(CONTROLLER_BUTTON_RIGHT_SHOULDER)) == 0U;
+		const uint8_t transport = left ? 3U : 2U;
+		int err = valve_settings_stage("user/wireless_transport", &transport, sizeof(transport));
+
+		if(err == 0)
+		{
+			err = valve_settings_commit("user/wireless_transport");
+		}
+		LOG_INF("Puck chord: slot %u (transport %u): %d", left ? 2U : 1U, transport, err);
+#if CONFIG_IBEX_RGBW_LED
+		rgbw_led_set((struct rgbw_color){ 0, 0, 0, 255 }); /* the Puck mode's white */
+#endif
+		(void)haptics_play_system_sound(HAPTICS_SOUND_POWER_ON);
+		ble_chord_handled = true;
 		return RADIO_PERSONALITY_ESB;
 	}
 
