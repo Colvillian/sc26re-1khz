@@ -669,7 +669,8 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 	}
 	if(strcmp(path, "sc26re/tprate") == 0 && capacity >= 8)
 	{
-		/* [0] applied trackpad frame period (ms), le32 [4] frames read since boot */
+		/* [0] trackpad frame period set by the firmware (ms), [1] enable and le16 [2] period as
+		 * the coprocessor reads them back (0xff: no answer), le32 [4] sensor frames since boot */
 		olympus_rate_debug(buf);
 		*len = 8;
 		return true;

@@ -1426,9 +1426,30 @@ static void olympus_apply_frame_period(void)
 
 void olympus_rate_debug(uint8_t out[8])
 {
+	struct olympus_global_config chip;
+
 	memset(out, 0, 8);
 	out[0] = (uint8_t)olympus_applied_period;
 	sys_put_le32(olympus_frame_count, &out[4]);
+	/* the global config as the coprocessor holds it: [1] enable, [2..3] frame period (ms);
+	 * 0xff in [1] when it did not answer. Proves the chip took the period and still measures,
+	 * without a finger on a pad (at rest it sends no sensor frames). */
+	if(!atomic_get(&olympus_ready))
+	{
+		out[1] = 0xFE;
+		return;
+	}
+	k_mutex_lock(&olympus_io_mutex, K_FOREVER);
+	int err = olympus_read_register(OLYMPUS_GLOBAL_BASE, (uint8_t *)&chip, sizeof(chip));
+	k_mutex_unlock(&olympus_io_mutex);
+	if(err)
+	{
+		out[1] = 0xFF;
+		return;
+	}
+	out[1] = chip.enable;
+	out[2] = chip.frame_period_ms_le[0];
+	out[3] = chip.frame_period_ms_le[1];
 }
 
 static void olympus_thread_entry(void *unused1, void *unused2, void *unused3)
