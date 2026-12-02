@@ -61,6 +61,18 @@ async function cfgRead(n){ const b=await read("sc26re/"+n); return b.length>=7?{
 async function stage(n,v){ await send("sc26re/"+n,0xEE,[v&255,(v>>8)&255]); }
 async function imuMode(v){ const b=new Uint8Array(63); b[0]=0x87; b[1]=3; b[2]=48; b[3]=v&255; b[4]=(v>>8)&255; await serial(()=>dev.sendFeatureReport(1,b)); }
 const AUTO=-32768;
+/* the link the page talks over: the USB cable (0x1302), Bluetooth (64-byte feature reports) or the Puck.
+ * Over the Puck and Bluetooth the radio sets the most reports per second, so the rate checks use the
+ * rate measured on this link (BASE) instead of the cable's 1000/s, and lost sequence numbers are only
+ * failures on the cable (the radio may replace a report the host has not taken yet). */
+let LINK="usb", BASE=1000;
+function linkOf(d){ if(d.productId===0x1302) return "usb"; let n=0;
+  for(const c of d.collections||[]) for(const r of c.featureReports||[]) if(r.reportId===1) for(const it of r.items||[]) n+=it.reportSize*it.reportCount;
+  return (n>>3)===64?"bt":"puck"; }
+const LINKNAME={usb:"USB cable",bt:"Bluetooth",puck:"Puck"};
+/* the stream keeps its rate: at least 90 % of what this link gave at the start (cable: of 1000/s) */
+function rateOk(s,want=1000){ const exp=Math.min(want,BASE); const ok=(s.rate||0)>exp*0.9 && (LINK!=="usb"||s.seqgap===0);
+  return [ok, `${(s.rate||0).toFixed(0)}/s (expected ≥ ${(exp*0.9).toFixed(0)}), sequence gaps ${s.seqgap}${LINK!=="usb"?" (radio: info only)":""}`]; }
 
 async function pick(list){
   for(const d of list){ if(d.vendorId!==0x28de||!d.collections.some(c=>c.featureReports&&c.featureReports.length)) continue;
@@ -69,7 +81,7 @@ async function pick(list){
 async function connect(list){
   const f=await pick(list);
   if(!f){ $("#status").innerHTML=`<span class="err">${dev?"this firmware has no firmware test: flash v51 test 59 or newer":"no controller"}</span>`; return; }
-  $("#status").innerHTML=`<span class="ok">connected · build ${u32(f,0).toString(16)} · test v${f[4]}</span>`; $("#run").disabled=false; }
+  LINK=linkOf(dev); $("#status").innerHTML=`<span class="ok">connected · ${LINKNAME[LINK]} · build ${u32(f,0).toString(16)} · test v${f[4]}</span>`; $("#run").disabled=false; }
 $("#connect").onclick=async()=>{ try{ await connect(await navigator.hid.requestDevice({filters:[{vendorId:0x28de}]})); }catch(e){ $("#status").innerHTML=`<span class="err">${e.message}</span>`; } };
 navigator.hid&&navigator.hid.getDevices().then(l=>l.length&&connect(l));
 
@@ -124,7 +136,7 @@ async function testTrackpadRate(){
       check(`tp_rate ${v}: trackpad frames keep coming`, a&&c&&c.n-a.n>=20, a&&c?`${c.n-a.n} frames/s at rest`:"no reply");
     }
     const s=stats(await capture(500));
-    check(`tp_rate ${v}: the pad report keeps its rate`, s.rate>900&&s.seqgap===0, `${(s.rate||0).toFixed(0)}/s, gaps ${s.seqgap}`);
+    check(`tp_rate ${v}: the pad report keeps its rate`, ...rateOk(s));
   }
   for(let i=0;i<20;i++) await stage("tp_rate",i&1?4:1);
   await stage("tp_rate",2); await sleep(300);
@@ -143,7 +155,7 @@ async function testRates(){
   for(const r of [250,500,1000]){
     await stage("report_rate",r); await imuMode(0x1C); await sleep(500);
     const s=stats(await capture(2000));
-    check(`report rate ${r}/s`, Math.abs(s.rate-r)<r*0.06 && s.seqgap===0, `${s.rate.toFixed(0)}/s, sequence gaps ${s.seqgap}`);
+    const exp=Math.min(r,BASE); check(`report rate ${r}/s${exp<r?` (this link carries ~${BASE.toFixed(0)}/s)`:""}`, s.rate<r*1.06 && s.rate>exp*(LINK==="usb"?0.94:0.85) && (LINK!=="usb"||s.seqgap===0), `${s.rate.toFixed(0)}/s, sequence gaps ${s.seqgap}`);
   }
   /* without Steam (no gyro mode from the host) while the gyro mouse keeps the IMU running: under
    * 1000/s no pad report went out at all (v51.8 test 11); the same for the accelerometer bindings */
@@ -155,7 +167,7 @@ async function testRates(){
     /* a still controller with the motion hidden sends only the refresh reports (~66/s); the full
      * rate came only from input noise, so ">90 %" failed on a quiet controller. Only at 1000/s does
      * the IMU pace the reports. The bug this guards against was no reports at all. */
-    check(`report rate ${r}/s, no host gyro mode, gyro mouse ${g?"on":"off"}: reports keep coming`, (s.rate||0)>(g&&r===1000?r*0.9:50), `${(s.rate||0).toFixed(0)}/s`);
+    check(`report rate ${r}/s, no host gyro mode, gyro mouse ${g?"on":"off"}: reports keep coming`, (s.rate||0)>(g&&r===1000?Math.min(r,BASE)*0.9:50), `${(s.rate||0).toFixed(0)}/s`);
   }
   await stage("gm_enabled",gm.v); await stage("report_rate",o.v);
 }
@@ -171,9 +183,9 @@ async function testImu(){
     await stage("gyro_odr",o); await stage("gyro_fsr",f); await imuMode(0x1C); await sleep(600);
     const s=stats(await capture(1500));
     const g=Math.hypot(...s.amean);
-    check(`IMU odr ${o} fsr ${f}: reports`, s.rate>900 && s.seqgap===0, `${s.rate.toFixed(0)}/s, gaps ${s.seqgap}`);
+    check(`IMU odr ${o} fsr ${f}: reports`, ...rateOk(s));
     check(`IMU odr ${o} fsr ${f}: timestamps never go back`, s.back===0, `back ${s.back}, same ${s.same}`);
-    check(`IMU odr ${o} fsr ${f}: a new sample in most reports`, s.imu_rate>850, `${s.imu_rate.toFixed(0)} new samples/s, median step ${s.dt_med} us, max ${s.dt_max} us`);
+    check(`IMU odr ${o} fsr ${f}: a new sample in most reports`, s.imu_rate>s.rate*0.85, `${s.imu_rate.toFixed(0)} new samples/s, median step ${s.dt_med} us, max ${s.dt_max} us`);
     check(`IMU odr ${o} fsr ${f}: gravity ~1 g`, g>12000&&g<20500, `|a| ${g.toFixed(0)}`);
     check(`IMU odr ${o} fsr ${f}: gyro quiet at rest`, Math.max(...s.gsd)<25, `sd ${s.gsd.map(x=>x.toFixed(1)).join(", ")} counts`);
     R["imu_"+o+"_"+f]=s;
@@ -189,7 +201,7 @@ async function testLoad(){
   for(let i=0;i<300;i++){ try{ const b=await read("sc26re/rmp_diag"); if(b.length<6) errs++; }catch(e){ errs++; } }
   const s=stats(await capP);
   check("300 settings reads in a row", errs===0, `${errs} failed, ${retries-before} retried, ${((performance.now()-t0)/300).toFixed(1)} ms each`);
-  check("the pad report keeps its rate while the page talks to the controller", s.rate>900 && s.seqgap===0, `${s.rate.toFixed(0)}/s, gaps ${s.seqgap}`);
+  check("the pad report keeps its rate while the page talks to the controller", ...rateOk(s));
 }
 
 async function testPadReport(){
@@ -225,6 +237,10 @@ $("#run").onclick=async()=>{
   try{
     const f=await read("sc26re/fwid"); R.build=u32(f,0).toString(16);
     const doc=await (await fetch("hwtests.json?"+Date.now())).json();
+    R.link=LINK; log(`link: ${LINKNAME[LINK]}`);
+    { const o=await cfgRead("report_rate"); await stage("report_rate",1000); await imuMode(0x1C); await sleep(500);
+      const s=stats(await capture(2000)); BASE=LINK==="usb"?1000:Math.max(1,s.rate||0); R.base=BASE; await stage("report_rate",o.v);
+      check(`${LINKNAME[LINK]}: the pad report flows (gyro on)`, LINK==="usb"?rateOk(s)[0]:BASE>100, `${(s.rate||0).toFixed(0)}/s${LINK==="usb"?"":" — used as this link's rate for the checks below"}`); }
     await testDiag();
     await testSettings(doc.cfg);
     await testTrackpadRate();
