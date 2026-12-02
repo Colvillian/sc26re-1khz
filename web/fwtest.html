@@ -65,13 +65,13 @@ const AUTO=-32768;
  * Over the Puck and Bluetooth the radio sets the most reports per second, so the rate checks use the
  * rate measured on this link (BASE) instead of the cable's 1000/s, and lost sequence numbers are only
  * failures on the cable (the radio may replace a report the host has not taken yet). */
-let LINK="usb", BASE=1000;
+let LINK="usb", BASE=1000, RR=1000; /* RR: the report_rate setting the run found (and keeps) */
 function linkOf(d){ if(d.productId===0x1302) return "usb"; let n=0;
   for(const c of d.collections||[]) for(const r of c.featureReports||[]) if(r.reportId===1) for(const it of r.items||[]) n+=it.reportSize*it.reportCount;
   return (n>>3)===64?"bt":"puck"; }
 const LINKNAME={usb:"USB cable",bt:"Bluetooth",puck:"Puck"};
 /* the stream keeps its rate: at least 90 % of what this link gave at the start (cable: of 1000/s) */
-function rateOk(s,want=1000){ const exp=Math.min(want,BASE); const ok=(s.rate||0)>exp*0.9 && (LINK!=="usb"||s.seqgap===0);
+function rateOk(s,want=RR){ const exp=Math.min(want,BASE); const ok=(s.rate||0)>exp*0.9 && (LINK!=="usb"||s.seqgap===0);
   return [ok, `${(s.rate||0).toFixed(0)}/s (expected ≥ ${(exp*0.9).toFixed(0)}), sequence gaps ${s.seqgap}${LINK!=="usb"?" (radio: info only)":""}`]; }
 
 async function pick(list){
@@ -238,7 +238,7 @@ $("#run").onclick=async()=>{
     const doc=await (await fetch("hwtests.json?"+Date.now())).json();
     R.link=LINK; log(`link: ${LINKNAME[LINK]}`);
     { const o=await cfgRead("report_rate"); await stage("report_rate",1000); await imuMode(0x1C); await sleep(500);
-      const s=stats(await capture(2000)); BASE=LINK==="usb"?1000:Math.max(1,s.rate||0); R.base=BASE; await stage("report_rate",o.v);
+      const s=stats(await capture(2000)); BASE=LINK==="usb"?1000:Math.max(1,s.rate||0); R.base=BASE; RR=o.v; R.report_rate=RR; await stage("report_rate",o.v);
       check(`${LINKNAME[LINK]}: the pad report flows (gyro on)`, LINK==="usb"?rateOk(s)[0]:BASE>100, `${(s.rate||0).toFixed(0)}/s${LINK==="usb"?"":" — used as this link's rate for the checks below"}`); }
     await testDiag();
     await testSettings(doc.cfg);

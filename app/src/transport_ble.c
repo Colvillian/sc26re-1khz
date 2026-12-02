@@ -135,6 +135,7 @@ static atomic_t ble_pairing_allowed;
  * back to back right after an event.
  */
 #define BLE_TX_DEPTH_MAX 6U
+#define BLE_TX_GROW_RUN 40U
 #define BLE_TX_BURST_GAP_US 1500U /* completions closer than this belong to one event */
 static atomic_t ble_tx_in_flight;
 /* bumped at every connection: a completion from an earlier connection (it can come after the
@@ -264,7 +265,12 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 	{
 		blelink2_full++;
 		ble_tx_clear_run = 0U;
-		if(ble_tx_depth > 1U && now - ble_tx_last_down_us > 100000U)
+		/* only while the host is still taking reports (a completion within two intervals):
+		 * then it takes fewer per event than offered. A host that stops for a while (Windows
+		 * answering the page's feature reports, a scan) took the depth down to 1 within half a
+		 * second, and climbing back took seconds: 41-250 reports/s instead of ~480 */
+		if(ble_tx_depth > 1U && now - ble_tx_last_down_us > 100000U &&
+		   now - ble_tx_last_done_us < 2U * ble_tx_interval_us)
 		{
 			ble_tx_depth--;
 			ble_tx_last_down_us = now;
@@ -283,7 +289,9 @@ static int ble_notify_input(struct bt_conn *conn, const struct bt_gatt_attr *att
 	}
 	ble_tx_last_sent_us = now;
 	ble_input_held = false;
-	if(++ble_tx_clear_run >= 200U)
+	/* a run without a full check: try one more (about 0.1 s at the usual rates; was 200 sends,
+	 * up to 1.5 s per step at depth 1) */
+	if(++ble_tx_clear_run >= BLE_TX_GROW_RUN)
 	{
 		ble_tx_clear_run = 0U;
 		ble_tx_depth = MIN(ble_tx_depth + 1U, BLE_TX_DEPTH_MAX);
