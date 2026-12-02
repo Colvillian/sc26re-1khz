@@ -85,8 +85,8 @@ async function connect(list){
 $("#connect").onclick=async()=>{ try{ await connect(await navigator.hid.requestDevice({filters:[{vendorId:0x28de}]})); }catch(e){ $("#status").innerHTML=`<span class="err">${e.message}</span>`; } };
 navigator.hid&&navigator.hid.getDevices().then(l=>l.length&&connect(l));
 
-/* the pad report 0x42 (body without the id): seq @0, buttons @1, triggers @5, sticks @9, pads @17, IMU ts @29, accel @33, gyro @39, quat @45 */
-async function capture(ms){ const rec=[]; const h=e=>{ if(e.reportId!==0x42) return; const v=e.data; rec.push({t:e.timeStamp, seq:v.getUint8(0), btn:v.getUint32(1,true), lt:v.getInt16(5,true), rt:v.getInt16(7,true), lx:v.getInt16(9,true), ly:v.getInt16(11,true), rx:v.getInt16(13,true), ry:v.getInt16(15,true), ts:v.getUint32(29,true), ax:v.getInt16(33,true), ay:v.getInt16(35,true), az:v.getInt16(37,true), gx:v.getInt16(39,true), gy:v.getInt16(41,true), gz:v.getInt16(43,true)}); };
+/* the pad report 0x42, over Bluetooth the compact 0x45 with the same layout up to the gyro (body without the id): seq @0, buttons @1, triggers @5, sticks @9, pads @17, IMU ts @29, accel @33, gyro @39, quat @45 */
+async function capture(ms){ const rec=[]; const h=e=>{ if(e.reportId!==0x42&&e.reportId!==0x45) return; const v=e.data; rec.push({t:e.timeStamp, seq:v.getUint8(0), btn:v.getUint32(1,true), lt:v.getInt16(5,true), rt:v.getInt16(7,true), lx:v.getInt16(9,true), ly:v.getInt16(11,true), rx:v.getInt16(13,true), ry:v.getInt16(15,true), ts:v.getUint32(29,true), ax:v.getInt16(33,true), ay:v.getInt16(35,true), az:v.getInt16(37,true), gx:v.getInt16(39,true), gy:v.getInt16(41,true), gz:v.getInt16(43,true)}); };
   dev.addEventListener("inputreport",h); await sleep(ms); dev.removeEventListener("inputreport",h); return rec; }
 function stats(rec){
   if(rec.length<2) return {n:rec.length};
