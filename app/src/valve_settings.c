@@ -670,7 +670,8 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 	if(strcmp(path, "sc26re/hang") == 0 && capacity >= 12)
 	{
 		/* the watchdog reset before this boot: [0] valid, [1] main loop stage, le32 [4]
-		 * uptime (ms) when that stage started */
+		 * uptime (ms) when that stage started; [2] the stage that took longest since
+		 * power-on, le32 [8] how long (ms) */
 		boot_last_hang(buf);
 		*len = 12;
 		return true;

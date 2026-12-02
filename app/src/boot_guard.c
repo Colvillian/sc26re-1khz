@@ -36,10 +36,21 @@ static __noinit struct
 } crumb;
 static uint32_t hang_stage, hang_uptime_ms, hang_valid;
 
+/* the longest time spent in one main-loop stage since power-on, and that stage */
+static uint32_t crumb_max_ms;
+static uint8_t crumb_max_stage;
+
 void boot_crumb(uint8_t stage)
 {
+	uint32_t now = (uint32_t)k_uptime_get();
+
+	if(crumb.magic == CRUMB_MAGIC && now - crumb.uptime_ms > crumb_max_ms)
+	{
+		crumb_max_ms = now - crumb.uptime_ms;
+		crumb_max_stage = (uint8_t)crumb.stage;
+	}
 	crumb.stage = stage;
-	crumb.uptime_ms = (uint32_t)k_uptime_get();
+	crumb.uptime_ms = now;
 	crumb.magic = CRUMB_MAGIC;
 }
 
@@ -49,6 +60,8 @@ void boot_last_hang(uint8_t out[12])
 	out[0] = (uint8_t)hang_valid;
 	out[1] = (uint8_t)hang_stage;
 	memcpy(&out[4], &hang_uptime_ms, 4);
+	out[2] = crumb_max_stage;
+	memcpy(&out[8], &crumb_max_ms, 4);
 }
 #endif
 static int64_t loop_since_ms = -1;
