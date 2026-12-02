@@ -1997,6 +1997,26 @@ void transport_ble_link_debug(uint8_t out[32])
 	sys_put_le16((uint16_t)MIN(blelink_active_ms / 10U, 0xFFFFU), &out[30]);
 }
 
+static int count_key(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+                     void *param)
+{
+	ARG_UNUSED(key);
+	ARG_UNUSED(len);
+	ARG_UNUSED(read_cb);
+	ARG_UNUSED(cb_arg);
+	(*(int *)param)++;
+	return 0;
+}
+
+/* bonds as stored in flash (bt/keys), next to the ones in RAM: did the bond get saved? */
+static int stored_bt_keys(void)
+{
+	int n = 0;
+
+	(void)settings_load_subtree_direct("bt/keys", count_key, &n);
+	return n;
+}
+
 void transport_ble_debug(uint8_t out[32])
 {
 	int64_t left = ble_pairing_deadline_ms - k_uptime_get();
@@ -2014,7 +2034,7 @@ void transport_ble_debug(uint8_t out[32])
 	out[4] = bonds[0];
 	out[5] = bonds[1];
 	out[6] = bonds[2];
-	out[7] = ble_started ? 1U : 0U;
+	out[7] = (uint8_t)MIN(stored_bt_keys(), 255);
 	sys_put_le32((uint32_t)(left > 0 ? left : 0), &out[8]);
 	sys_put_le32(bledbg_accept, &out[12]);
 	sys_put_le32(bledbg_rejected, &out[16]);
