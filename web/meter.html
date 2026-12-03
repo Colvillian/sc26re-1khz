@@ -205,6 +205,11 @@
   </div>
 
   <div class="panel">
+    <h2>Pair with the Puck without Steam (SC26RE v51.15+)</h2>
+    <div id="puckPair"></div>
+  </div>
+
+  <div class="panel">
     <h2>Report stream</h2>
     <div class="grid">
       <div class="stat"><div class="k">Report rate</div><div class="v" id="sRate">—</div><div class="u">reports / s (host)</div></div>
@@ -301,6 +306,8 @@
 
 <script src="stickcal.js"></script>
 <script src="battery.js"></script>
+<script src="puckpair.js"></script>
+<script>PuckPair.mount(document.getElementById("puckPair"));</script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s);

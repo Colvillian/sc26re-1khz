@@ -222,6 +222,8 @@
           <p id="stLive" class="note cardnote"></p>
           <div id="stRes" class="note cardnote"></div>
           <div class="tools"><button class="primary" id="stApply" disabled>Set gyro as joystick (right stick)</button><button id="stReset" class="ghost">Clear measurements</button></div></div>
+        <div class="card"><h3>Pair with the Puck (without Steam)</h3>
+          <div id="puckPair" class="cardnote"></div></div>
         <div class="card"><h3>Touch sensors</h3>
           <p class="note cardnote">Stick touch (capsense) and grip touch (gripsense) have thresholds instead of a calibration: set them on <a href="#" id="cToCtl">Controller settings → Touch sensors</a> (higher = less sensitive). The trackpad click point (how far into the calibrated pressure a click is) is there too.</p></div>
       </div>
@@ -301,6 +303,8 @@
 <script src="vdf.js"></script>
 <script src="stickcal.js"></script>
 <script src="battery.js"></script>
+<script src="puckpair.js"></script>
+<script>PuckPair.mount(document.getElementById("puckPair"));</script>
 <dialog id="dlg"><div id="editor"></div><div class="bar" style="margin-top:12px;justify-content:flex-end"><button id="dlgClear" class="ghost danger">Clear input</button><button class="primary" id="dlgDone">Done</button></div></dialog>
 <script>
 const $=s=>document.querySelector(s);

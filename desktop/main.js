@@ -134,6 +134,7 @@ function toggleShown() {
 
 /* the tools pages, all inside the app (they work without the internet) */
 const PAGES = [["remap.html", "Remapper and overlay settings…", 1320, 940], ["meter.html", "Report meter and flasher…", 1320, 940],
+  ["meter.html#puckPair", "Pair with the Puck (without Steam)…", 1320, 940],
   ["overlay.html", "3D overlay page (OBS)…", 1100, 760], ["patcher.html", "Puck patcher…", 1100, 860], ["index.html", "All tools…", 1000, 760]];
 function openPage(file) {
   const w0 = pages[file];
