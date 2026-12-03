@@ -2015,6 +2015,11 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 				gyro_code_set = code;
 				gyro_rad_per_lsb = 0.0f;
 				atomic_set(&gyro_slot, code);
+				/* the settle window starts here, with the range change itself: it used to
+				 * start only when the reseed work below ran, and samples from the gap (the
+				 * work waits for the system work queue) reached the remapper unfiltered: one
+				 * false accelerometer gesture 31 ms after a range change over the Puck */
+				imu_restart_done_ms = k_uptime_get_32();
 				/* the reports subtract the sensor fusion's running bias estimate, which was
 				 * settled at the old range; use this range's calibration */
 				k_work_submit(&gyro_reseed_work);
