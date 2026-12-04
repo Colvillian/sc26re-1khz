@@ -1438,7 +1438,7 @@ const CARDS=()=>[
    <div class="sect" style="margin-left:0">Mouse</div>
    ${one("gm_curve")}<div id="gmCrv"></div><div id="gmPrev"></div>${one("gm_smooth")}${one("gm_accel")}${row("Acceleration range","°/s",labRows([["gm_accel_lo","from"],["gm_accel_hi","to"]]))}
    <div class="sect" style="margin-left:0">Joystick</div>
-   ${one("gj_max")}${one("gj_tilt")}${one("gj_dz")}${one("gj_anti")}${one("gj_curve")}<div id="gjCrv"></div></div>`,
+   ${one("gj_max")}${one("gj_tilt")}${one("gj_dz")}${one("gj_anti")}${one("gj_curve")}<div id="gjCrv"></div><div id="gjPrev"></div></div>`,
  `<div class="card"><h3>Gyro as mouse — sensitivity</h3>
    ${one("gm_sens")}
    ${row("Per axis","% of the sensitivity",labRows([["gm_scale_p","Pitch"],["gm_scale_y","Yaw"],["gm_scale_r","Roll"]]))}
@@ -1458,7 +1458,7 @@ function gyBuild(){ $("#gyCards").innerHTML=CARDS().join(""); }
 const gyCrvSlot=()=>document.getElementById("gyScope")&&$("#gyScope").value==="p"?cur:CRV_G;
 function gyCrvChanged(){ if(gyCrvSlot()===CRV_G){ crvDirtyG=true; $("#gyStatus").innerHTML='<span class="warn">curve changed — press Apply or Save</span>'; } else setDirty(); }
 function gyCrvRender(){ const gm=document.getElementById("gmCrv"), gj=document.getElementById("gjCrv"); if(!gm||!gj) return;
-  setTimeout(gmPrevRender,0);
+  setTimeout(()=>{ gmPrevRender(); gjPrevRender(); },0);
   if(!fwCrv){ gm.innerHTML=gj.innerHTML=""; return; }
   const sl=gyCrvSlot(), mo=crvOn(sl,2), jo=crvOn(sl,3);
   const sel=(id,on)=>`<select id="${id}"><option value="0">curve exponent (above)</option><option value="1">custom curve — 4 points (as in Steam)</option></select>`;
@@ -1488,8 +1488,27 @@ function gmPrevRender(){ const box=document.getElementById("gmPrev"); if(!box) r
     `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;background:rgba(255,255,255,.02);border-radius:8px">${accBand}${grid}
      <line x1="${px(0)}" y1="${py(0)}" x2="${px(Math.min(X,Y))}" y2="${py(Math.min(X,Y))}" stroke="#8b98ae" stroke-dasharray="4 4"/>
      <circle cx="${px(100)}" cy="${py(out(100))}" r="3" fill="#ffd58a"/><path d="${path}" fill="none" stroke="#5fb3ff" stroke-width="2.2"/></svg>`); }
-document.addEventListener("input",e=>{ if(e.target&&/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(e.target.id)) gmPrevRender(); });
-document.addEventListener("change",e=>{ if(e.target&&(e.target.id==="gmcm"||/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(e.target.id))) gmPrevRender(); });
+/* the gyro joystick the same way: turn speed (camera) or tilt (deflection) -> stick deflection, with the
+ * dead zone, the anti dead zone and the curve (gyro_mouse.c: n = anti + (1 - anti) x ((w - dz) / (max - dz))^curve) */
+function gjPrevRender(){ const box=document.getElementById("gjPrev"); if(!box) return;
+  const custom=document.getElementById("gjcm")&&$("#gjcm").value==="1"; if(custom){ box.innerHTML=""; return; }
+  const v=(id,d)=>{ const e=document.getElementById("g_"+id); return e&&e.value!==""&&!isNaN(+e.value)?+e.value:d; };
+  const defl=v("gm_output",1)>=3, lim=v("gj_tilt",30), curve=v("gj_curve",1), anti=v("gj_anti",0)/100;
+  let dz=v("gj_dz",0), mx; if(defl){ dz=Math.min(dz,lim-1); mx=lim; } else mx=Math.max(v("gj_max",300),dz+1);
+  const X=mx*1.15, f=w=>w<=dz||w<=0?0:anti+(1-anti)*Math.pow(Math.min((w-dz)/(mx-dz),1),curve);
+  const W=300, H=190, L=38, B=24, T=8, R=16, px=w=>L+(W-L-R)*w/X, py=o=>H-B-(H-B-T)*o;
+  const tick=[0,mx/2,mx].map(g=>Math.round(g));
+  const grid=tick.map(g=>`<line x1="${px(g)}" y1="${T}" x2="${px(g)}" y2="${H-B}" stroke="#2c3850"/><text x="${px(g)}" y="${H-8}" fill="#8b98ae" font-size="10" text-anchor="middle">${g}</text>`).join("")
+    +[0,0.5,1].map(g=>`<line x1="${L}" y1="${py(g)}" x2="${W-R}" y2="${py(g)}" stroke="#2c3850"/><text x="${L-4}" y="${py(g)+3}" fill="#8b98ae" font-size="10" text-anchor="end">${g*100}%</text>`).join("");
+  const N=160, pts=[...Array(N+1).keys()].map(i=>{ const w=i*X/N; return [w,f(w)]; });
+  /* the jump at the dead zone's edge (anti dead zone) drawn as a step */
+  let d=""; pts.forEach(([w,o],i)=>{ if(i&&pts[i-1][1]===0&&o>0) d+=` L${px(dz).toFixed(1)} ${py(0).toFixed(1)} L${px(dz).toFixed(1)} ${py(anti).toFixed(1)}`; d+=(i?" L":"M")+px(w).toFixed(1)+" "+py(o).toFixed(1); });
+  const dzBand=dz>0?`<rect x="${px(0)}" y="${T}" width="${px(dz)-px(0)}" height="${H-B-T}" fill="rgba(255,122,122,.08)"/>`:"";
+  box.innerHTML=row("Preview",(defl?"tilt since the gyro turned on (°, across)":"turn speed (°/s, across)")+" → stick deflection (up); dashed = linear"+(dz>0?"; shaded: dead zone":""),
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;background:rgba(255,255,255,.02);border-radius:8px">${dzBand}${grid}
+     <line x1="${px(dz)}" y1="${py(0)}" x2="${px(mx)}" y2="${py(1)}" stroke="#8b98ae" stroke-dasharray="4 4"/><path d="${d}" fill="none" stroke="#5fb3ff" stroke-width="2.2"/></svg>`); }
+document.addEventListener("input",e=>{ const id=e.target&&e.target.id||""; if(/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(id)) gmPrevRender(); if(/^g_(gj_|gm_output)/.test(id)) gjPrevRender(); });
+document.addEventListener("change",e=>{ const id=e.target&&e.target.id||""; if(id==="gmcm"||/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(id)) gmPrevRender(); if(id==="gjcm"||/^g_(gj_|gm_output)/.test(id)) gjPrevRender(); });
 async function gyCrvSaveG(){ if(!fwCrv||!crvDirtyG) return true; const ok=await crvWrite(CRV_G); if(ok) crvDirtyG=false; return ok; }
 const gyEl=id=>document.getElementById(id);
 /* a profile with its own gyro range different from the global one (v51.6 page): the sensor switches
