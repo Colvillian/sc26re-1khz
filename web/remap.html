@@ -706,6 +706,7 @@ function editor(){
       h+=pct("dzo",P(4),0,50,"Outer dead zone","full deflection is reached this much earlier");
       h+=pct("anti",P(14),0,90,"Anti dead zone","smallest deflection Steam sees once out of the dead zone");
       if(!ccust) h+=slider("crv",cv||1,0.5,4,0.05,"Response curve","×","1.0 linear · above = finer near the centre · below = faster start");
+      if(!ccust) h+=`<div id="anPrev"></div>`;
     }
     if(pad&&(m===6||m===12)){
       if(m===6) h+=`<div class="row2"><label>Drives</label><select id="aoth"><option value="0">the ${j?"right":"left"} stick</option><option value="4">the ${j?"left":"right"} stick</option></select><small>added to that stick in the pad report</small></div>`;
@@ -713,6 +714,7 @@ function editor(){
       h+=pct("dzo",P(4),0,50,"Outer dead zone","full deflection this much before the edge");
       h+=pct("anti",P(14),0,90,"Anti dead zone","");
       h+=slider("crv",cv||1,0.5,4,0.05,"Response curve","×","1.0 linear");
+      h+=`<div id="anPrev"></div>`;
     }
     if(pad&&m===14){
       h+=`<div class="row2"><label>Drives</label><select id="aoth"><option value="0">the ${j?"right":"left"} stick</option><option value="4">the ${j?"left":"right"} stick</option></select><small>firmware v51 test 62+</small></div>`;
@@ -1509,6 +1511,25 @@ function gjPrevRender(){ const box=document.getElementById("gjPrev"); if(!box) r
      <line x1="${px(dz)}" y1="${py(0)}" x2="${px(mx)}" y2="${py(1)}" stroke="#8b98ae" stroke-dasharray="4 4"/><path d="${d}" fill="none" stroke="#5fb3ff" stroke-width="2.2"/></svg>`); }
 document.addEventListener("input",e=>{ const id=e.target&&e.target.id||""; if(/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(id)) gmPrevRender(); if(/^g_(gj_|gm_output)/.test(id)) gjPrevRender(); });
 document.addEventListener("change",e=>{ const id=e.target&&e.target.id||""; if(id==="gmcm"||/^g_gm_(curve|accel|accel_lo|accel_hi)$/.test(id)) gmPrevRender(); if(id==="gjcm"||/^g_(gj_|gm_output)/.test(id)) gjPrevRender(); });
+/* stick / pad-as-stick editor: deflection -> what the game gets, as remap.c stick_dead_zones works it
+ * out (inner / outer dead zone rescaled, the curve, then the anti dead zone); drawn live */
+function anPrevRender(){ const box=document.getElementById("anPrev"); if(!box) return;
+  const v=(id,d)=>{ const e=document.getElementById(id+"_n")||document.getElementById(id); return e&&e.value!==""&&!isNaN(+e.value)?+e.value:d; };
+  const inn=v("dzi",0)/100, anti=v("anti",0)/100, c=v("crv",1); let out=1-v("dzo",0)/100; if(out<inn+0.05) out=inn+0.05;
+  const f=m=>m<=inn?0:anti+(1-anti)*Math.pow(Math.min((m-inn)/(out-inn),1),c);
+  const W=300, H=170, L=38, B=24, T=8, R=16, px=x=>L+(W-L-R)*x, py=o=>H-B-(H-B-T)*o;
+  const grid=[0,0.5,1].map(g=>`<line x1="${px(g)}" y1="${T}" x2="${px(g)}" y2="${H-B}" stroke="#2c3850"/><text x="${px(g)}" y="${H-8}" fill="#8b98ae" font-size="10" text-anchor="middle">${g*100}%</text>`).join("")
+    +[0,0.5,1].map(g=>`<line x1="${L}" y1="${py(g)}" x2="${W-R}" y2="${py(g)}" stroke="#2c3850"/><text x="${L-4}" y="${py(g)+3}" fill="#8b98ae" font-size="10" text-anchor="end">${g*100}%</text>`).join("");
+  const N=200; let d="";
+  for(let i=0;i<=N;i++){ const m=i/N, o=f(m); if(i&&f((i-1)/N)===0&&o>0) d+=` L${px(inn).toFixed(1)} ${py(0).toFixed(1)} L${px(inn).toFixed(1)} ${py(anti).toFixed(1)}`; d+=(i?" L":"M")+px(m).toFixed(1)+" "+py(o).toFixed(1); }
+  const band=(a,b,col)=>b>a?`<rect x="${px(a)}" y="${T}" width="${px(b)-px(a)}" height="${H-B-T}" fill="${col}"/>`:"";
+  box.innerHTML=`<div class="row2"><label>Preview</label><span><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;background:rgba(255,255,255,.02);border-radius:8px">${band(0,inn,"rgba(255,122,122,.08)")}${band(out,1,"rgba(95,179,255,.08)")}${grid}
+     <line x1="${px(0)}" y1="${py(0)}" x2="${px(1)}" y2="${py(1)}" stroke="#8b98ae" stroke-dasharray="4 4"/><path d="${d}" fill="none" stroke="#5fb3ff" stroke-width="2.2"/></svg></span>
+     <small>stick deflection (across) → what the game gets (up); dashed = 1:1${inn>0?"; red: inner dead zone":""}${out<1?"; blue: already full (outer dead zone)":""}</small></div>`; }
+document.addEventListener("input",e=>{ if(/^(dzi|dzo|anti|crv)(_n)?$/.test(e.target&&e.target.id||"")) anPrevRender(); });
+document.addEventListener("change",e=>{ if(/^(dzi|dzo|anti|crv)(_n)?$/.test(e.target&&e.target.id||"")) anPrevRender(); });
+document.addEventListener("click",e=>{ if(e.target&&e.target.classList&&e.target.classList.contains("cpre")) setTimeout(anPrevRender,0); });
+new MutationObserver(()=>{ const b=document.getElementById("anPrev"); if(b&&!b.firstChild) anPrevRender(); }).observe(document.body,{childList:true,subtree:true});
 async function gyCrvSaveG(){ if(!fwCrv||!crvDirtyG) return true; const ok=await crvWrite(CRV_G); if(ok) crvDirtyG=false; return ok; }
 const gyEl=id=>document.getElementById(id);
 /* a profile with its own gyro range different from the global one (v51.6 page): the sensor switches
