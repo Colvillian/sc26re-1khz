@@ -1687,7 +1687,9 @@ $("#gyOwn").onchange=e=>{ const b=prof[cur]; if(e.target.checked&&!(b[17]&2)) gy
 $("#gyAuto").onchange=e=>{ const b=prof[cur]; b[17]=(b[17]&~4)|(e.target.checked?4:0); setDirty(); };
 { const r=$("#gyRead").onclick, a=$("#gyApply").onclick, s2=$("#gySave").onclick;
   $("#gyRead").onclick=()=>gyScope()==="p"?(gyFromProfile(),$("#gyStatus").innerHTML='<span class="ok">profile values shown</span>'):r();
-  const toP=()=>{ const b=prof[cur]; gyToProfile(); b[17]|=2; $("#gyOwn").checked=true; setDirty(); gyFsrWarn(); $("#gyStatus").innerHTML='<span class="ok">in the profile — press Save to controller</span>'; };
+  /* the values go into the profile; whether the profile uses them stays the user's choice (the box) */
+  const toP=()=>{ const b=prof[cur]; gyToProfile(); setDirty(); gyFsrWarn(); $("#gyStatus").innerHTML=(b[17]&2)?'<span class="ok">in the profile — press Save to controller</span>'
+    :'<span class="warn">in the profile, but “this profile uses its own gyro settings” is off: the controller keeps using the global gyro settings until you tick it. Then Save to controller.</span>'; };
   const crvG=async()=>{ try{ if(!await gyCrvSaveG()) $("#gyStatus").innerHTML='<span class="err">the curve did not read back the same — try again</span>'; }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; } };
   $("#gyApply").onclick=async()=>{ if(gyScope()==="p") return toP(); await a(); await crvG(); };
   $("#gySave").onclick=async()=>{ if(gyScope()==="p") return toP(); await s2(); await crvG(); }; }
