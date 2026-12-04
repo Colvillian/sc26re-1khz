@@ -25,6 +25,7 @@
       [{ t: "select", id: "src", label: "Shows", opts: [["raw", "the physical controller (native, also when remapped)"], ["steam", "what Steam receives"]], def: "raw" }],
       [{ t: "color", id: "hiCol", label: "Pressed", def: "#1a9fff" }, { t: "color", id: "touchCol", label: "Touched", def: "#5fe39a" }],
       [{ t: "check", id: "xray", label: "see-through body (back buttons and triggers stay visible)", def: false }],
+      [{ t: "range", id: "xrayPct", show: "xray", label: "Body", min: 0, max: 100, def: 30, unit: "%", title: "how solid the see-through body is: 0 = invisible, 100 = solid" }],
       [{ t: "label", label: "Pop out" }, { t: "check", id: "popTrig", label: "triggers", def: true }, { t: "check", id: "popBump", label: "bumpers", def: true }, { t: "check", id: "popBack", label: "back buttons", def: true }],
       [{ t: "check", id: "gripShow", label: "grip sense shown through the body", def: true }],
     ] },

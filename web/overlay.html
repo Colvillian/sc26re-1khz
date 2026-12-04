@@ -1038,8 +1038,9 @@ function frame(now) {
   placeView();
   if (ready) {
     poseParts();
-    const xr = $("#xray").checked;
-    if (xr !== xrayNow) { xrayNow = xr; for (const m of bodyMats) { m.transparent = xr; m.opacity = xr ? 0.3 : 1; m.depthWrite = !xr; m.needsUpdate = true; } }
+    /* see-through body: its opacity in % (100 = solid) */
+    const op = $("#xray").checked ? Math.max(0, Math.min(100, +$("#xrayPct").value)) / 100 : 1, xr = op < 1;
+    if (op !== xrayNow) { xrayNow = op; for (const m of bodyMats) { m.transparent = xr; m.opacity = op; m.depthWrite = !xr; m.visible = op > 0; m.needsUpdate = true; } }
   }
   /* controller turn since the last recenter, in the controller's own frame, moved into model space (x, y, z) -> (x, z, -y) */
   /* ratchet: the gyro is off: the model stays at the default position (at once) */
