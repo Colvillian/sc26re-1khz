@@ -174,6 +174,19 @@
         <span class="grow"></span><button id="gyRead" class="ghost">Reload</button><button class="primary" id="gyApply">Apply</button><button id="gySave">Save</button><span id="gyStatus" class="note"></span></div>
       <p class="note" id="gyScopeNote" style="margin:8px 0 0">Global: used by every profile that has no gyro settings of its own (and when the remapper is off) — the same settings as in the report meter. <b>Apply</b> = until power-off, <b>Save</b> = kept.</p>
       <div class="cards" id="gyCards"></div>
+      <div class="cards" style="margin-top:12px">
+        <div class="card wide"><h3>Gyro → right stick: measure the game</h3>
+          <p class="note cardnote">For games without mouse support. The controller pushes the right stick by itself while you watch the camera; from that the page works out the game’s <b>dead zone</b>, <b>turn speed</b>, <b>response curve</b> and <b>acceleration</b> and sets <b>gyro as joystick</b> so the camera follows the gyro like a mouse (1:1). Steam Input’s own stick settings are measured too, so keep them as you will play.<br>
+          Each step: press its button here → switch to the game (camera free, standing still) → press <b>A</b> on the controller to start → follow the step → <b>B</b> cancels. A and B do not reach the game during a step. Look at a landmark in the middle of the screen before each turn.</p>
+          <div class="sttable">
+            <div><b>1. Dead zone</b> <span class="note">(do it 2–3 times)</span><br><span class="note">A: the stick starts pushing right very slowly — press <b>A</b> again the moment the camera starts to move.</span></div><div><button id="stDz">Measure dead zone</button></div><div id="stDzR" class="note">—</div>
+            <div><b>2. Full speed</b><br><span class="note">A: turns right at full tilt — press <b>A</b> every time the landmark comes back (4 times).</span></div><div><button id="stF">Measure 100 %</button></div><div id="stFR" class="note">—</div>
+            <div><b>3. Curve</b> <span class="note">(slower turns)</span><br><span class="note">Same as 2 at 75 % and 50 % tilt — 2 laps are enough (then B).</span></div><div><button id="st75">Measure 75 %</button> <button id="st50">Measure 50 %</button></div><div id="stCR" class="note">—</div>
+          </div>
+          <p id="stLive" class="note cardnote"></p>
+          <div id="stRes" class="note cardnote"></div>
+          <div class="tools"><button class="primary" id="stApply" disabled>Set gyro as joystick (right stick)</button><button id="stReset" class="ghost">Clear measurements</button></div></div>
+      </div>
       <p class="note" id="tStatus"></p>
     </div>
   </section>
@@ -212,17 +225,6 @@
           <p class="note cardnote">Teaches the controller how hard your pads read when untouched and when pressed firmly — the pressure-based click, “pressed harder than …” activation and Steam’s pad pressure all use it. Follow the steps. <b>Factory</b> clears it; the factory values come back after the controller is turned off and on.</p>
           <div class="tools"><button class="primary" id="cPrStart">Start</button><button id="cPrNext" disabled>Next</button><button id="cPrFactory" class="ghost">Factory</button></div>
           <p class="note cardnote" id="cPrStatus"></p></div>
-        <div class="card wide"><h3>Gyro → right stick: measure the game</h3>
-          <p class="note cardnote">For games without mouse support. The controller pushes the right stick by itself while you watch the camera; from that the page works out the game’s <b>dead zone</b>, <b>turn speed</b>, <b>response curve</b> and <b>acceleration</b> and sets <b>gyro as joystick</b> so the camera follows the gyro like a mouse (1:1). Steam Input’s own stick settings are measured too, so keep them as you will play.<br>
-          Each step: press its button here → switch to the game (camera free, standing still) → press <b>A</b> on the controller to start → follow the step → <b>B</b> cancels. A and B do not reach the game during a step. Look at a landmark in the middle of the screen before each turn.</p>
-          <div class="sttable">
-            <div><b>1. Dead zone</b> <span class="note">(do it 2–3 times)</span><br><span class="note">A: the stick starts pushing right very slowly — press <b>A</b> again the moment the camera starts to move.</span></div><div><button id="stDz">Measure dead zone</button></div><div id="stDzR" class="note">—</div>
-            <div><b>2. Full speed</b><br><span class="note">A: turns right at full tilt — press <b>A</b> every time the landmark comes back (4 times).</span></div><div><button id="stF">Measure 100 %</button></div><div id="stFR" class="note">—</div>
-            <div><b>3. Curve</b> <span class="note">(slower turns)</span><br><span class="note">Same as 2 at 75 % and 50 % tilt — 2 laps are enough (then B).</span></div><div><button id="st75">Measure 75 %</button> <button id="st50">Measure 50 %</button></div><div id="stCR" class="note">—</div>
-          </div>
-          <p id="stLive" class="note cardnote"></p>
-          <div id="stRes" class="note cardnote"></div>
-          <div class="tools"><button class="primary" id="stApply" disabled>Set gyro as joystick (right stick)</button><button id="stReset" class="ghost">Clear measurements</button></div></div>
         <div class="card"><h3>Pair with the Puck (without Steam)</h3>
           <div id="puckPair" class="cardnote"></div></div>
         <div class="card"><h3>Touch sensors</h3>
