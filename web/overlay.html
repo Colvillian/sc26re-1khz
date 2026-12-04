@@ -794,32 +794,25 @@ const BL = (() => {
 })();
 const bindCv = document.createElement("canvas"); bindCv.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"; view.appendChild(bindCv);
 const _bb = new THREE.Box3(), _bc = new THREE.Vector3(), _bn = new THREE.Vector3();
-/* the modifier icons (white lines, blue parts) */
-const ICON = {}; for (const n of ["hold", "double", "release", "toggle", "turbo", "start", "cycle", "chord", "shift", "layer", "set", "touch", "diag", "tilt", "soft", "full"]) { const im = new Image(); im.onload = () => { ovDirty = true; }; im.src = "icons/" + n + ".png"; ICON[n] = im; }
 const FONT = px => `700 ${px}px system-ui,Segoe UI,Roboto,sans-serif`;
-/* a block of rows: each row's icons (small, over it), then its text. layBlock measures it, paintBlock
- * draws it centred on (x, y); align -1 / 1: (x, y) is its right / left edge */
+/* the modifiers as short words over their binding (the icon set was dropped) */
+const TAG = { hold: "hold", double: "2×", release: "release", toggle: "toggle", turbo: "turbo", start: "start", cycle: "cycle", chord: "", shift: "⇧", layer: "layer", set: "set", touch: "touch", soft: "soft", full: "full" };
+const ARROW = a => "↑↗→↘↓↙←↖"[Math.round(((a % 360) + 360) % 360 / 45) % 8];
+const tagText = ic => ic.map(k => typeof k === "string" ? (TAG[k] ?? k) : k.n === "tilt" ? "tilt " + ARROW(k.rot) : ARROW(k.rot)).filter(x => x).join(" ");
+/* a block of rows: each row's modifiers (a small line over it), then its text. layBlock measures it,
+ * paintBlock draws it centred on (x, y) */
 function layBlock(c, rows, fs, maxW) {
   const lay = rows.map(r => { let px = fs * r.s; c.font = FONT(px); let tw = r.t ? c.measureText(r.t).width : 0;
     if (maxW && tw > maxW) { px *= Math.max(0.55, maxW / tw); c.font = FONT(px); tw = c.measureText(r.t).width; }
-    const ih = r.ic.length ? Math.max(11, fs * r.s * 1.05) : 0; /* the icons keep their size when a long name shrinks */
-    const iw = r.ic.reduce((w, k) => w + (typeof k === "string" && !ICON[k] ? (c.font = FONT(ih * 0.9), c.measureText(k).width) : ih * 1.05) + ih * 0.15, 0) - (r.ic.length ? ih * 0.15 : 0);
-    return { r, px, tw, ih, iw, h: ih + (r.t ? px * 1.08 : 0) }; });
+    const tag = r.ic.length ? tagText(r.ic) : "", th = tag ? Math.max(9, fs * r.s * 0.58) : 0;
+    c.font = FONT(th); const iw = tag ? c.measureText(tag).width : 0;
+    return { r, px, tw, tag, th, iw, h: (tag ? th * 1.05 : 0) + (r.t ? px * 1.08 : 0) }; });
   return { lay, h: lay.reduce((h, l) => h + l.h, 0), w: Math.max(0, ...lay.map(l => Math.max(l.tw, l.iw))) };
 }
 function paintBlock(c, B, x, y, col) {
   let yy = y - B.h / 2;
-  c.shadowColor = "rgba(8,12,20,.95)";
   for (const l of B.lay) {
-    if (l.ih) { let ix = x - l.iw / 2;
-      for (const k of l.r.ic) {
-        const name = typeof k === "string" ? k : k.n, im = ICON[name];
-        if (!im) { c.font = FONT(l.ih * 0.9); const w = c.measureText(k).width; c.textAlign = "left"; label(c, k, ix, yy + l.ih / 2, l.ih * 0.9, col); c.textAlign = "center"; ix += w + l.ih * 0.15; continue; }
-        const w = l.ih * 1.05; c.shadowBlur = l.ih * 0.35;
-        if (im.complete && im.naturalWidth) { const k2 = Math.min(w / im.naturalWidth, l.ih / im.naturalHeight), dw = im.naturalWidth * k2, dh = im.naturalHeight * k2;
-          c.save(); c.translate(ix + w / 2, yy + l.ih / 2); if (k.rot) c.rotate(k.rot * Math.PI / 180); c.drawImage(im, -dw / 2, -dh / 2, dw, dh); c.restore(); }
-        c.shadowBlur = 0; ix += w + l.ih * 0.15; }
-      yy += l.ih; }
+    if (l.tag) { label(c, l.tag, x, yy + l.th * 0.55, l.th, col); yy += l.th * 1.05; }
     if (l.r.t) { label(c, l.r.t, x, yy + l.px * 0.54, l.px, col); yy += l.px * 1.08; }
   }
 }
