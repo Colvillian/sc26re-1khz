@@ -206,7 +206,7 @@
 
   <div class="panel" id="imuBoot">
     <h2>Gyro on from power-on (for adapters, e.g. Brook)</h2>
-    <p class="note">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller (as Valve's firmware does): it starts with the gyro on from then on, also after power-off. <b>Turn off</b> stores “off” again (the factory state: the gyro waits for the host).</p>
+    <p class="note">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller (as Valve's firmware does), with the gyro settings Steam uses (the sensor's still threshold 0: with the factory 100 a slow turn is taken for drift and the aim pulls back): it starts with the gyro on from then on, also after power-off. <b>Turn off</b> stores “off” again (the gyro waits for the host); the threshold stays 0.</p>
     <div class="row"><button class="primary" id="imuBootOn">Turn on</button><button id="imuBootOff">Turn off</button><span class="note" id="imuBootSt"></span></div>
   </div>
 
@@ -579,7 +579,12 @@ $("#imuOn").onchange=e=>imuMode(e.target.checked?IMU_MODE_ON:0);
 async function imuBoot(v){
   const st=$("#imuBootSt"); if(!devs.length){ st.innerHTML='<span class="err">connect first</span>'; return; }
   const path="settings/sensors/imu/mode"; let ok=0, last=""; imuBootBusy=true;
-  for(const d of targets()){ try{ await fsend(d,1,pathCmd(0xEE,path,[v&255,(v>>8)&255])); await fsend(d,1,pathCmd(0xEF,path)); ok++; }catch(e){ last=e.message; } }
+  /* with it, what Steam sets as well: the sensor's still threshold 0 (the factory 100 lets the sensor take a
+   * slow turn for drift and pull the aim back) and the bias on, for both buttons */
+  const thr=0; /* what Steam sets, also the firmware's default from v51.17 */
+  for(const d of targets()){ try{ await fsend(d,1,pathCmd(0xEE,path,[v&255,(v>>8)&255])); await fsend(d,1,pathCmd(0xEF,path));
+    await fsend(d,1,pathCmd(0xEE,"settings/sensors/imu/gyro_threshold",[thr])); await fsend(d,1,pathCmd(0xEF,"settings/sensors/imu/gyro_threshold"));
+    await fsend(d,1,pathCmd(0xEE,"settings/sensors/imu/use_bias",[1])); await fsend(d,1,pathCmd(0xEF,"settings/sensors/imu/use_bias")); ok++; }catch(e){ last=e.message; } }
   imuBootBusy=false;
   if(!ok){ st.innerHTML=`<span class="err">${last||"no reply"}</span>`; return; }
   await new Promise(r=>setTimeout(r,150));

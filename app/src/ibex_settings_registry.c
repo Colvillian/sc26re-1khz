@@ -134,7 +134,9 @@ static const struct ibex_setting_entry setting_entries[IBEX_SETTING_COUNT] = {
 	[82] = OFW_SETTING_ENTRY(3, 0, 3, "olympus_click_suppress_mask", NULL),
 	[83] = UNKNOWN_SETTING_ENTRY(1, 0, 1, "unknown_83", NULL),
 	[84] = OFW_SETTING_ENTRY(1, 0, 1, "imu_use_bias", NULL),
-	[85] = OFW_SETTING_ENTRY(100, 0, 200, "imu_gyro_threshold", NULL),
+	/* v51.17: 0 by default, what Steam sets (Valve's 100 lets the sensor take a slow turn for drift and
+	 * pull the aim back; Valve's firmware keeps the value Steam set, so a host without Steam got 0 too) */
+	[85] = OFW_SETTING_ENTRY(0, 0, 200, "imu_gyro_threshold", NULL),
 	[86] = UNKNOWN_SETTING_ENTRY(0, 0, 1, "unknown_86", NULL),
 };
 

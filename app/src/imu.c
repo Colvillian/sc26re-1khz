@@ -86,9 +86,9 @@ static int32_t gyro_dz_threshold;
 static int32_t staged_gyro_dz_threshold;
 static bool gyro_dz_threshold_dirty;
 static bool use_gyro_bias = true;
-static uint8_t gyro_threshold = 100;
+static uint8_t gyro_threshold = 0; /* v51.17: as Steam sets it (see the registry) */
 static uint8_t staged_use_gyro_bias = 1;
-static uint8_t staged_gyro_threshold = 100;
+static uint8_t staged_gyro_threshold = 0;
 static bool use_gyro_bias_dirty;
 static bool gyro_threshold_dirty;
 
