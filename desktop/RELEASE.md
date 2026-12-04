@@ -1,8 +1,15 @@
-## SC2 Overlay 1.5.4 for Windows and Linux
+## SC2 Overlay 1.5.5 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.4: the remapper as in firmware v51.10**
+**New in 1.5.5: bindings on the 3D controller, ratchet, remapper as in firmware v51.16**
+- **Bindings on the 3D controller:** every button, trigger, stick and trackpad shows what it does in the remapper's active profile right now (mode shift and action layer included): several actions one under the other with a small word for their kind (hold, 2×, toggle, turbo…), D-pad directions where they are, radial slices at their angles, the stick / pad click in the centre, the outer / inner ring as a circle with arrows, soft / full trigger pulls, gyro tilt around the controller. Unbound inputs and the remapper off: the Steam button's name. Settings: on / off, text size, colour.
+- **Ratchet:** the 3D controller turns only while the gyro is active (the gyro mouse, said by the controller with firmware v51.16 or worked out from its settings, or a button you pick for Steam Input) and is back at the default position at once when it stops.
+- **Back to the default position** when the controller rests, **tilt from the accelerometer** (on by default), a **see-through body** opacity slider.
+- Every setting slider has a box to type the value in; the settings are grouped and show only what applies.
+- Remapper: the header follows Steam + Menu / Steam + View done on the controller; **live curve previews** for the gyro mouse, the gyro joystick and the sticks; stick and trigger curves down to 0.01; "Put in profile" no longer ticks the profile's own gyro settings by itself; "measure the game" is on the gyro tab.
+
+**From 1.5.4: the remapper as in firmware v51.10**
 - **Profile saves over the Puck are checked**: a lost piece is sent again until the controller has the profile exactly (before, it could keep a profile mixed with the old one).
 - The Gyro mouse switch, stick touch thresholds and the boot chime level are checked too.
 - The 3D controller window and the remapper no longer take each other's replies from the controller.
@@ -33,7 +40,7 @@ Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux ver
 
 **From 1.2: update notifications.** At start and every 6 hours the app checks this project's releases and tells you when a new **SC2 Overlay** or a new **firmware** is out (tray → *Updates*). Nothing is downloaded or installed by itself.
 
-Firmware for this app: **[sc26re v51.10](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.10)**.
+Firmware for this app: **[sc26re v51.16](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.16)**.
 
 A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026, v51.8 recommended):
 
