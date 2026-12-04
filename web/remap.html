@@ -1206,7 +1206,7 @@ $("#write").onclick=async()=>{
     const todo=[...new Set([cur,...dirtyP])].sort(), bad=[];
     for(const k of todo){ if(todo.length>1) $("#pstatus").textContent=`saving profile ${k+1}…`; if(await saveSlot(k)) setDirty(false,k); else bad.push(k+1); }
     $("#pstatus").innerHTML=!bad.length?`<span class="ok">profile ${todo.map(k=>k+1).join(", ")} saved to the controller</span>`:`<span class="err">profile ${bad.join(", ")}: saved, but reading it back differs — try again</span>`;
-    buildTabs();
+    buildTabs(); try{ localStorage.setItem("sc26re_prof_rev",String(Date.now())); }catch(e){} /* the overlay reads the profiles again */
   }catch(e){ $("#pstatus").innerHTML=`<span class="err">${e.message}</span>`; }
   finally{ bulk--; }
 };

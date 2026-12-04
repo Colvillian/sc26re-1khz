@@ -35,6 +35,8 @@
       [{ t: "select", id: "mdl", label: "Model", opts: [["valve", "Valve’s official model (exact shape)"], ["detail", "detailed, textured"]], def: "valve" }],
       [{ t: "color", id: "hiCol", label: "Pressed", def: "#1a9fff" }, { t: "color", id: "touchCol", label: "Touched", def: "#5fe39a" }],
       [{ t: "range", id: "tilt", label: "View tilt", min: -30, max: 90, def: 20 }],
+      [{ t: "check", id: "bindOn", label: "bindings on the model", def: true, title: "what each button, trigger, stick and trackpad does in the remapper's active profile right now (shift and action layer included); the Steam button's name where nothing is bound or the remapper is off" }],
+      [{ t: "range", id: "bindSize", label: "Text size", min: 50, max: 200, def: 100, unit: "%" }, { t: "color", id: "bindCol", label: "Colour", def: "#ffffff" }],
       [{ t: "check", id: "xray", label: "see-through body (back buttons and triggers stay visible)", def: false }],
       [{ t: "label", label: "Pop out" }, { t: "check", id: "popTrig", label: "triggers", def: true }, { t: "check", id: "popBump", label: "bumpers", def: true }, { t: "check", id: "popBack", label: "back buttons", def: true }],
       [{ t: "check", id: "gripShow", label: "grip sense shown through the body", def: true }],

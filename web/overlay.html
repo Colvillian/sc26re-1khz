@@ -286,7 +286,7 @@ let natT = 0, natCount = 0, qNat = null;
 let rawAng = null, rawTs = null; /* the controller's orientation and the reply time seen last (null: start over) */
 const nativeOn = () => rawOk && $("#src").value === "raw" && performance.now() - rawFresh < NAT_GONE;
 function onReport(e) {
-  if (MENU_ONLY || e.reportId !== 0x42) return; if (!ctlDev) ctlDev = e.device; if (e.device !== ctlDev) return;
+  if (MENU_ONLY || (e.reportId !== 0x42 && e.reportId !== 0x45)) return; /* 0x45: the same over Bluetooth */ if (!ctlDev) ctlDev = e.device; if (e.device !== ctlDev) return;
   const d = e.data; if (d.byteLength < 51) return;
   const g = o => d.getInt16(o, true);
   const ts = d.getUint32(29, true); let dt = lastTs === null ? 0.001 : ((ts - lastTs) >>> 0) / 1e6; lastTs = ts; if (!(dt > 0 && dt < 0.05)) dt = 0.001;
@@ -646,6 +646,135 @@ function placeView() {
 
 /* the app's model window: also while it is hidden (no frames then), so turning the model on shows it */
 if (MODEL_ONLY) setInterval(placeView, 250);
+/* ---------- bindings on the model (the remapper's profiles, read from the controller) ----------
+ * What each button, trigger, stick and trackpad does right now: the active profile, its shift groups
+ * and the action layer held (sc26re/osd), resolved as the firmware does (remap.c binding_l /
+ * analog_cfg). Unbound inputs and the remapper off: the Steam button's own name. The profiles are
+ * read once per connection and again when the remapper saves (its "sc26re_prof_rev" in storage). */
+const BL = (() => {
+  const PSZ = 3232, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
+  /* parts of the profile the labels need: header..sbind, the extra bindings, the shifted clicks */
+  const RANGES = [[0, 2056], [XBIND, XBIND + 12 * 14], [SCLICK, SCLICK + 4 * 14]];
+  const SHIFT_SRC = [[0,1,2,3],[13,10,12,11],[30,31,32,33,60],[34,35,36,37,61],[38,39,40,41,46,47,48,49,54,55,62,64],[42,43,44,45,50,51,52,53,56,57,63,65],[58,27],[59,23]];
+  const SCLICK_SRC = [15, 5, 26, 22], SCLICK_GRP = [2, 3, 4, 5];
+  const SIDX = {}, SGRP = {}, SCLK = {}; { let k = 0; SHIFT_SRC.forEach((l, g) => l.forEach(x => { SIDX[x] = k++; SGRP[x] = g; })); }
+  SCLICK_SRC.forEach((x, k) => { SCLK[x] = k; SGRP[x] = SCLICK_GRP[k]; });
+  /* part -> source, the Steam name */
+  const BTN = { a: [0, "A"], b: [1, "B"], x: [2, "X"], y: [3, "Y"], bumper_l: [19, "LB"], bumper_r: [9, "RB"], back_l4: [17, "L4"], back_l5: [18, "L5"], back_r4: [7, "R4"], back_r5: [8, "R5"],
+    menu: [6, "Menu"], view: [14, "View"], qam: [4, "QAM"], dpad_up: [13, "↑"], dpad_down: [10, "↓"], dpad_left: [12, "←"], dpad_right: [11, "→"] };
+  /* analog: part, index, click source, Steam name, its four direction sources */
+  const ANA = [["stick_l", 0, 15, "LS", 30], ["stick_r", 1, 5, "RS", 34], ["pad_l", 2, 26, "L pad", 38], ["pad_r", 3, 22, "R pad", 42]];
+  const STICK_MODE = { 3: "Mouse", 4: "Scroll", 7: "Flick", 10: "Radial", 12: "Xbox stick", 13: "Mouse region" };
+  const PAD_MODE = { 3: "Mouse", 4: "Scroll", 5: "Gates", 6: "Joystick", 7: "Flick", 8: "Swipe", 9: "9 zones", 10: "Radial", 12: "Xbox stick", 13: "Mouse region", 14: "Mouse joystick" };
+  let prof = [null, null, null, null], loaded = false, want = true, remapOn = null, state = { prof: 0, layer: -1, shift: 0 }, stateT = 0;
+  let labels = {}, sig = "";
+  const ok = b => b && b[0] === 0xA7 && b[1] === 8;
+  const bindOff = s => s < 66 ? BIND + s * 14 : XBIND + (s - 66) * 14;
+  const bound = (b, o) => { for (let i = 1; i <= 12; i++) if (b[o + i]) return true; return false; };
+  const hasLayer = (b, o) => { for (let i = 1; i <= 12; i++) if (b[o + i] >= 0xC4 && b[o + i] < 0xC8) return true; return false; };
+  /* where the binding of source s is now: [profile bytes, offset] */
+  function binding(s) {
+    const p = prof[state.prof]; if (!ok(p)) return null;
+    const g = SGRP[s], sh = g !== undefined && (state.shift >> g) & 1;
+    let b = p, o = !sh ? bindOff(s) : s in SCLK ? SCLICK + 14 * SCLK[s] : SBIND + SIDX[s] * 14;
+    const l = state.layer >= 0 && state.layer !== state.prof && ok(prof[state.layer]) ? prof[state.layer] : null;
+    if (l && bound(l, bindOff(s)) && !hasLayer(b, o) && !hasLayer(l, bindOff(s))) { b = l; o = bindOff(s); }
+    return [b, o];
+  }
+  function analog(i) {
+    const p = prof[state.prof]; if (!ok(p)) return null;
+    const l = state.layer >= 0 && state.layer !== state.prof && ok(prof[state.layer]) ? prof[state.layer] : null;
+    if (l && l[AN + i * 18] !== 0) return l[AN + i * 18];
+    const g = 2 + i; return (state.shift >> g) & 1 ? p[SH + g * 20 + 2] : p[AN + i * 18];
+  }
+  const act = a => { let t = window.SCA ? SCA.short(a) : "0x" + a.toString(16); return t.replace(/^Pad /, "").replace(/^Xbox /, "XB ").replace(/^Layer: profile /, "Layer "); };
+  function actText(s) {
+    const r = binding(s); if (!r) return null; const [b, o] = r;
+    for (const [g, pre] of [[0, ""], [1, "hold "], [2, "2× "]]) {
+      const a = [0, 1, 2, 3].map(i => b[o + 1 + g * 4 + i]).filter(x => x);
+      if (a.length) return pre + a.map(act).join("+");
+    }
+    return null;
+  }
+  function compute() {
+    const out = {}, on = remapOn === 1 && loaded && ok(prof[state.prof]), p = prof[state.prof], block = on && (p[17] & 1);
+    const steam = n => block ? "" : n;
+    for (const [part, [s, n]] of Object.entries(BTN)) out[part] = on ? (actText(s) ?? steam(n)) : n;
+    for (const [part, s1, s2, n] of [["trigger_l", 58, 27, "LT"], ["trigger_r", 59, 23, "RT"]]) {
+      if (!on) { out[part] = n; continue; }
+      const soft = actText(s1), full = actText(s2);
+      out[part] = soft && full && soft !== full ? soft + " · " + full : full || soft || steam(n);
+    }
+    for (const [part, i, clk, n, d0] of ANA) {
+      if (!on) { out[part] = n; continue; }
+      const m = analog(i), pad = i >= 2; let t;
+      if (m === 0) t = pad ? steam(n) : n;
+      else if (m === 1 || m === 2) { const k = [0, 2, 1, 3].map(j => actText(d0 + j) || ""); t = k.every(x => x.length === 1) ? k.join("") : "D-pad"; }
+      else if (m === 11) t = actText(pad ? 64 + i - 2 : 60 + i) || "Button";
+      else t = (pad ? PAD_MODE : STICK_MODE)[m] || "";
+      const c = actText(clk); if (c) t += (t ? "\n" : "") + "click " + c;
+      out[part] = t;
+    }
+    return out;
+  }
+  function update() { const n = compute(), k = JSON.stringify(n); if (k !== sig) { sig = k; labels = n; ovDirty = true; } }
+  async function readProfile(p) {
+    const b = new Uint8Array(PSZ);
+    for (const [a, z] of RANGES) for (let o = a; o < z; o += CH) {
+      const d = await readPath(`sc26re/rmp/${p}/${o.toString(16)}`); if (!d || !d.length) return null;
+      b.set(d.slice(0, Math.min(CH, PSZ - o)), o);
+      if (o === 0 && !ok(b)) return b; /* empty slot or another layout: nothing more to read */
+    }
+    return b;
+  }
+  addEventListener("storage", e => { if (e.key === "sc26re_prof_rev") want = true; });
+  (async function loop() {
+    if (MENU_ONLY) return;
+    let remapT = 0, lastDev = null;
+    for (;;) {
+      if (!devs.length || !$("#bindOn").checked) { await new Promise(r => setTimeout(r, 300)); if (!devs.length) { loaded = false; want = true; } continue; }
+      const d = featDev(); if (d !== lastDev) { lastDev = d; want = true; }
+      try {
+        const now = performance.now();
+        if (now - remapT > 1500) { remapT = now; const r = await readPath("sc26re/remap_on"); remapOn = r && r.length >= 2 ? r[0] : null; }
+        /* the profile, shift and layer: the menu loop's when it runs, else asked here */
+        if (menuSt && now - menuSeen < 300) state = menuSt;
+        else { const b = await readPath("sc26re/osd"); if (b && b.length === 52) { state = { prof: b[0] & 3, layer: b[1] > 127 ? b[1] - 256 : b[1], shift: b[2] }; } }
+        if (want && remapOn !== null) { want = false; const np = []; for (let p = 0; p < 4; p++) np.push(await readProfile(p)); prof = np; loaded = true; }
+        update();
+      } catch (e) { await new Promise(r => setTimeout(r, 200)); }
+      await new Promise(r => setTimeout(r, 120));
+    }
+  })();
+  return { forced: false, get labels() { return labels; }, get state() { return { remapOn, loaded, state, prof: prof.map(ok) }; }, set(st2, pr, on) { state = st2; prof = pr; remapOn = on; loaded = true; update(); } };
+})();
+const bindCv = document.createElement("canvas"); bindCv.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"; view.appendChild(bindCv);
+const _bb = new THREE.Box3(), _bc = new THREE.Vector3(), _bn = new THREE.Vector3();
+function drawBinds() {
+  const dpr = renderer.getPixelRatio(), W = view.clientWidth, H = view.clientHeight;
+  if (bindCv.width !== Math.round(W * dpr) || bindCv.height !== Math.round(H * dpr)) { bindCv.width = Math.round(W * dpr); bindCv.height = Math.round(H * dpr); }
+  const c = bindCv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  if (!ready || !$("#bindOn").checked || (!devs.length && !BL.forced)) return;
+  const L = BL.labels, fs = Math.max(8, H * 0.032 * (+$("#bindSize").value / 100)), col = $("#bindCol").value;
+  c.font = `700 ${fs}px system-ui,Segoe UI,Roboto,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round";
+  const face = new THREE.Vector3(0, 1, 0).applyQuaternion(model.quaternion);
+  for (const [part, text] of Object.entries(L)) {
+    if (!text) continue; const p = parts.get(part); if (!p) continue;
+    _bb.setFromObject(p.pivot); if (_bb.isEmpty()) continue; _bb.getCenter(_bc);
+    /* face controls only while the face turns to the camera, back buttons while the back does (or popped out) */
+    const back = part.startsWith("back_"), side = part.startsWith("bumper_") || part.startsWith("trigger_");
+    if (!side) { _bn.copy(camera.position).sub(_bc); const f = face.dot(_bn); if (back ? (f > 0 && !$("#popBack").checked) : f < 0) continue; }
+    const v = _bc.clone().project(camera); if (v.z > 1) continue;
+    const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H, lines = text.split("\n");
+    /* the small buttons close together: long names shrink (down to 55 %) so they do not run into the next one */
+    const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part);
+    lines.forEach((t, i) => { const yy = y + (i - (lines.length - 1) / 2) * fs * 1.1; let f2 = i ? 0.75 : 1;
+      if (small) { c.font = `700 ${fs * f2}px system-ui,Segoe UI,Roboto,sans-serif`; const w = c.measureText(t).width, max = fs * 2.2; if (w > max) f2 *= Math.max(0.55, max / w); }
+      c.font = `700 ${fs * f2}px system-ui,Segoe UI,Roboto,sans-serif`; c.lineWidth = Math.max(2, fs * f2 * 0.22); c.strokeStyle = "rgba(8,12,20,.9)"; c.strokeText(t, x, yy); c.fillStyle = col; c.fillText(t, x, yy); });
+  }
+}
+if (location.hash === "#debug") window.__binds = BL;
+
 /* ---------- render ---------- */
 let lastFrame = 0, fpsN = 0, fpsT = performance.now();
 function frame(now) {
@@ -678,7 +807,7 @@ function frame(now) {
    * anyway (settings that arrive without an event). A resting controller then costs ~1 frame/s. */
   const mq = model.quaternion, sig = [mq.x, mq.y, mq.z, mq.w].map(v => v.toFixed(5)).join() + JSON.stringify(st) + dist + lift + ready + loadGen + renderer.domElement.width + "x" + renderer.domElement.height;
   if ($("#modelOn").checked && !MENU_ONLY && (ovDirty || sig !== lastSig || now - lastDraw > 1000)) {
-    renderer.render(scene, camera); lastSig = sig; lastDraw = now; ovDirty = false; drawN++;
+    renderer.render(scene, camera); drawBinds(); lastSig = sig; lastDraw = now; ovDirty = false; drawN++;
   }
   drawMenu(now);
 }
