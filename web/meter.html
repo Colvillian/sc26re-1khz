@@ -569,7 +569,8 @@ async function imuMode(v){
   const b=new Uint8Array(63); b[0]=0x87; b[1]=3; b[2]=48; b[3]=v&255; b[4]=(v>>8)&255;
   for(const d of targets()){ try{ await fsend(d,1,b); }catch(e){} }
 }
-setInterval(()=>{ if(devs.length && $("#imuOn").checked) imuMode(IMU_MODE_ON); },2000);
+setInterval(()=>{ if(devs.length && $("#imuOn").checked && !imuBootBusy) imuMode(IMU_MODE_ON); },2000);
+let imuBootBusy=false; /* storing the power-on gyro mode: the keep-alive waits (it would be stored instead) */
 /* keep the controller from switching itself off while the page is open (v44+) */
 setInterval(()=>{ if(devs.length && $("#stayOn").checked){ const d=ctl(); if(d) featRead(d,"sc26re/awake").catch(()=>{}); } },2000);
 $("#imuOn").onchange=e=>imuMode(e.target.checked?IMU_MODE_ON:0);
@@ -577,8 +578,9 @@ $("#imuOn").onchange=e=>imuMode(e.target.checked?IMU_MODE_ON:0);
  * keeps the mode Steam set): stage it (also switches it now), store it, read it back */
 async function imuBoot(v){
   const st=$("#imuBootSt"); if(!devs.length){ st.innerHTML='<span class="err">connect first</span>'; return; }
-  const path="settings/sensors/imu/mode"; let ok=0, last="";
+  const path="settings/sensors/imu/mode"; let ok=0, last=""; imuBootBusy=true;
   for(const d of targets()){ try{ await fsend(d,1,pathCmd(0xEE,path,[v&255,(v>>8)&255])); await fsend(d,1,pathCmd(0xEF,path)); ok++; }catch(e){ last=e.message; } }
+  imuBootBusy=false;
   if(!ok){ st.innerHTML=`<span class="err">${last||"no reply"}</span>`; return; }
   await new Promise(r=>setTimeout(r,150));
   let back=null; try{ const b=await featRead(ctl(),path); back=b.length>=2?(b[0]|b[1]<<8):null; }catch(e){}

@@ -175,6 +175,10 @@
       <p class="note" id="gyScopeNote" style="margin:8px 0 0">Global: used by every profile that has no gyro settings of its own (and when the remapper is off) — the same settings as in the report meter. <b>Apply</b> = until power-off, <b>Save</b> = kept.</p>
       <div class="cards" id="gyCards"></div>
       <div class="cards" style="margin-top:12px">
+        <div class="card wide"><h3>Gyro on from power-on (for adapters, e.g. Brook)</h3>
+          <p class="note cardnote">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller, as Valve's firmware does: it starts with the gyro on from then on, also after power-off (a little more battery without Steam). <b>Turn off</b> stores “off” again (the factory state: the gyro waits for the host). The same as in the report meter.</p>
+          <div class="tools"><button class="primary" id="imuBootOn">Turn on</button><button id="imuBootOff">Turn off</button></div>
+          <p class="note cardnote" id="imuBootSt"></p></div>
         <div class="card wide"><h3>Gyro → right stick: measure the game</h3>
           <p class="note cardnote">For games without mouse support. The controller pushes the right stick by itself while you watch the camera; from that the page works out the game’s <b>dead zone</b>, <b>turn speed</b>, <b>response curve</b> and <b>acceleration</b> and sets <b>gyro as joystick</b> so the camera follows the gyro like a mouse (1:1). Steam Input’s own stick settings are measured too, so keep them as you will play.<br>
           Each step: press its button here → switch to the game (camera free, standing still) → press <b>A</b> on the controller to start → follow the step → <b>B</b> cancels. A and B do not reach the game during a step. Look at a landmark in the middle of the screen before each turn.</p>
@@ -1530,6 +1534,16 @@ document.addEventListener("input",e=>{ if(/^(dzi|dzo|anti|crv)(_n)?$/.test(e.tar
 document.addEventListener("change",e=>{ if(/^(dzi|dzo|anti|crv)(_n)?$/.test(e.target&&e.target.id||"")) anPrevRender(); });
 document.addEventListener("click",e=>{ if(e.target&&e.target.classList&&e.target.classList.contains("cpre")) setTimeout(anPrevRender,0); });
 new MutationObserver(()=>{ const b=document.getElementById("anPrev"); if(b&&!b.firstChild) anPrevRender(); }).observe(document.body,{childList:true,subtree:true});
+/* the gyro mode kept in the controller (settings/sensors/imu/mode, read at power-on, as Valve's firmware
+ * keeps the mode Steam set): stage it (also switches it now), store it, read it back */
+let imuBootBusy=false; /* the keep-alive's gyro-on waits meanwhile: it would be stored instead */
+async function imuBoot(v){ const st=$("#imuBootSt"); imuBootBusy=true;
+  try{ const path="settings/sensors/imu/mode"; await send(path,0xEE,[v&255,(v>>8)&255]); await send(path,0xEF);
+    await new Promise(r=>setTimeout(r,150)); const b=await read(path), back=b.length>=2?(b[0]|b[1]<<8):null;
+    st.innerHTML=back===v?`<span class="ok">${v?"stored: the gyro is on from power-on":"stored: the gyro waits for the host again"}</span>`:`<span class="warn">sent, but it reads back ${back===null?"nothing":back} — try again</span>`;
+  }catch(e){ st.innerHTML=`<span class="err">${e.message}</span>`; } finally{ imuBootBusy=false; } }
+$("#imuBootOn").onclick=()=>imuBoot(0x04|0x08|0x10);
+$("#imuBootOff").onclick=()=>imuBoot(0);
 async function gyCrvSaveG(){ if(!fwCrv||!crvDirtyG) return true; const ok=await crvWrite(CRV_G); if(ok) crvDirtyG=false; return ok; }
 const gyEl=id=>document.getElementById(id);
 /* a profile with its own gyro range different from the global one (v51.6 page): the sensor switches
@@ -1720,7 +1734,7 @@ async function imuMode(v){ const b=new Uint8Array(63); b[0]=0x87; b[1]=3; b[2]=4
  * page's own timers to once a minute in a background tab, a worker's it does not */
 { let on=true; try{ on=localStorage.getItem("sc26re_stayon")!=="0"; }catch(e){}
   $("#stayOn").checked=on; $("#stayOn").onchange=e=>{ try{ localStorage.setItem("sc26re_stayon",e.target.checked?"1":"0"); }catch(_){} }; }
-function keepAlive(){ if(!devs.length) return; imuMode(0x1C).catch(()=>{}); if($("#stayOn").checked) read("sc26re/awake").catch(()=>{}); }
+function keepAlive(){ if(!devs.length||(typeof imuBootBusy!=="undefined"&&imuBootBusy)) return; imuMode(0x1C).catch(()=>{}); if($("#stayOn").checked) read("sc26re/awake").catch(()=>{}); }
 { let ticks=0; const page=()=>{ if(!ticks) setInterval(keepAlive,2000); ticks=-1; };
   try{ const w=new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),2000)"],{type:"text/javascript"})));
     w.onmessage=()=>{ if(ticks>=0){ ticks++; keepAlive(); } }; w.onerror=page; setTimeout(()=>{ if(!ticks) page(); },5000); }
