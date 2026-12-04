@@ -92,7 +92,30 @@ function qnorm(q) { const l = Math.hypot(...q) || 1; return q.map(v => v / l); }
 function qaxis(ax, ang) { const s = Math.sin(ang / 2); return [Math.cos(ang / 2), ax[0]*s, ax[1]*s, ax[2]*s]; }
 function qrot(q, v) { const p = qmul(qmul(q, [0, ...v]), [q[0], -q[1], -q[2], -q[3]]); return [p[1], p[2], p[3]]; }
 let q = [1, 0, 0, 0], qRef = [1, 0, 0, 0];
-function recenter() { qRef = [q[0], q[1], q[2], q[3]]; }
+function recenter() { qRef = [q[0], q[1], q[2], q[3]]; homeK = 0; }
+function qslerp(a, b, t) {
+  let d = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3]; const bb = d < 0 ? b.map(v => -v) : b; d = Math.abs(d);
+  if (d > 0.9995) return qnorm(a.map((v, i) => v + (bb[i] - v) * t));
+  const th = Math.acos(d), s = Math.sin(th); return a.map((v, i) => (v * Math.sin((1 - t) * th) + bb[i] * Math.sin(t * th)) / s);
+}
+/* back to the default position at rest: the last time the controller turned (gyro over ~5 deg/s),
+ * and how far the turn back has gone (0..1). The turn back is a gradual recenter: once done, the
+ * reference follows the controller while it rests, so drift cannot move the model either. */
+let moveT = performance.now(), homeK = 0, homeT = 0;
+function moved(gx, gy, gz) { if (gx * gx + gy * gy + gz * gz > 25) moveT = performance.now(); }
+function homeStep(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - (homeT || now)) / 1000)); homeT = now;
+  if (!$("#autoHome").checked || !devs.length) { homeK = 0; return qRef; }
+  if (now - moveT >= +$("#homeWait").value) {
+    const T = +$("#homeTime").value / 1000;
+    homeK = T > 0 ? Math.min(1, homeK + dt / T) : 1;
+    if (homeK >= 1) { qRef = [q[0], q[1], q[2], q[3]]; return qRef; }
+    const e = homeK * homeK * (3 - 2 * homeK); return qslerp(qRef, q, e);
+  }
+  /* moving again: keep where the turn back had got to */
+  if (homeK > 0) { const e = homeK * homeK * (3 - 2 * homeK); qRef = qnorm(qslerp(qRef, q, e)); homeK = 0; }
+  return qRef;
+}
 $("#recenter").onclick = recenter;
 /* gyro switched off and on: carry on from where the model stands (native reads start over) */
 $("#useGyro").addEventListener("input", () => { rawAng = qNat = null; });
@@ -289,6 +312,7 @@ function onReport(e) {
   if (MENU_ONLY || (e.reportId !== 0x42 && e.reportId !== 0x45)) return; /* 0x45: the same over Bluetooth */ if (!ctlDev) ctlDev = e.device; if (e.device !== ctlDev) return;
   const d = e.data; if (d.byteLength < 51) return;
   const g = o => d.getInt16(o, true);
+  moved(g(39) * 0.06103, g(41) * 0.06103, g(43) * 0.06103);
   const ts = d.getUint32(29, true); let dt = lastTs === null ? 0.001 : ((ts - lastTs) >>> 0) / 1e6; lastTs = ts; if (!(dt > 0 && dt < 0.05)) dt = 0.001;
   /* report: accel x/y/z at 33/35/37, gyro x/y/z at 39/41/43 (0.06103 deg/s) */
   if (nativeOn()) {
@@ -918,7 +942,7 @@ function frame(now) {
     if (xr !== xrayNow) { xrayNow = xr; for (const m of bodyMats) { m.transparent = xr; m.opacity = xr ? 0.3 : 1; m.depthWrite = !xr; m.needsUpdate = true; } }
   }
   /* controller turn since the last recenter, in the controller's own frame, moved into model space (x, y, z) -> (x, z, -y) */
-  const rel = qmul([qRef[0], -qRef[1], -qRef[2], -qRef[3]], q);
+  const qR = homeStep(now), rel = qmul([qR[0], -qR[1], -qR[2], -qR[3]], q);
   const relM = new THREE.Quaternion(rel[1], rel[3], -rel[2], rel[0]);
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -(+$("#tilt").value) * Math.PI / 180);
   model.quaternion.copy(drag).multiply(tilt).multiply(FRONT).multiply(relM);
