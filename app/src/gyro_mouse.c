@@ -629,9 +629,7 @@ void gyro_mouse_feed(const float dps[3], uint32_t buttons, float dt_s)
 		joy_x = joy_y = 0.0f;
 		{
 			/* response curve (around 100 deg/s) and acceleration */
-			int16_t cf = gm(SC26RE_CFG_GM_CURVE_F);
-			/* v51.16: the fine setting (x100, down to 0.01) wins over the old one (x10) */
-			float c = cf > 0 ? (float)cf * 0.01f : (float)gm(SC26RE_CFG_GM_CURVE) * 0.1f;
+			float c = (float)gm(SC26RE_CFG_GM_CURVE) * 0.1f;
 			float g = 1.0f;
 			int16_t acc = gm(SC26RE_CFG_GM_ACCEL);
 			const uint16_t *crv;

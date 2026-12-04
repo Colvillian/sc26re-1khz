@@ -154,7 +154,7 @@ struct remap_gyx
 	                     * bits 0..29, bit 30 / 31 = LT / RT soft pull; 0 with no REMAP_GA_* stick bits =
 	                     * the gm_act_button setting (v51 test 62) */
 	uint8_t act_flags;  /* REMAP_GA_* */
-	uint16_t gm_curve_f; /* v51.16: gyro mouse curve x100 with the profile's own gyro settings (0 = its gm_curve x10) */
+	uint8_t reserved[2];
 } __packed;
 
 

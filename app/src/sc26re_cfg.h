@@ -110,7 +110,6 @@ enum sc26re_cfg_id
 	SC26RE_CFG_REMAP_BOOT,     /* at power-on: 0 the remapper as it was (Steam + Menu), 1 always off */
 	SC26RE_CFG_BT_SLOT,        /* Bluetooth slot used last: 0 right (B + RB), 1 left (B + LB) */
 	SC26RE_CFG_TP_RATE,        /* trackpad (Olympus) frame period in ms: 1 fast (~305/s), 2, 4 stock (~250/s) */
-	SC26RE_CFG_GM_CURVE_F,     /* gyro mouse curve x100 (v51.16, 0 = gm_curve x10): down to 0.01 */
 	SC26RE_CFG_COUNT,
 };
 
