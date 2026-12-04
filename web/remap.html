@@ -705,7 +705,7 @@ function editor(){
       h+=pct("dzi",P(2),0,90,"Inner dead zone",m===12?"":"0 = Steam’s own");
       h+=pct("dzo",P(4),0,50,"Outer dead zone","full deflection is reached this much earlier");
       h+=pct("anti",P(14),0,90,"Anti dead zone","smallest deflection Steam sees once out of the dead zone");
-      if(!ccust) h+=slider("crv",cv||1,0.5,4,0.05,"Response curve","×","1.0 linear · above = finer near the centre · below = faster start");
+      if(!ccust) h+=slider("crv",cv||1,0.01,4,0.01,"Response curve","×","1.0 linear · above = finer near the centre · below = faster start");
       if(!ccust) h+=`<div id="anPrev"></div>`;
     }
     if(pad&&(m===6||m===12)){
@@ -713,7 +713,7 @@ function editor(){
       h+=pct("dzi",P(2),0,90,"Inner dead zone","");
       h+=pct("dzo",P(4),0,50,"Outer dead zone","full deflection this much before the edge");
       h+=pct("anti",P(14),0,90,"Anti dead zone","");
-      h+=slider("crv",cv||1,0.5,4,0.05,"Response curve","×","1.0 linear");
+      h+=slider("crv",cv||1,0.01,4,0.01,"Response curve","×","1.0 linear");
       h+=`<div id="anPrev"></div>`;
     }
     if(pad&&m===14){
@@ -743,7 +743,7 @@ function editor(){
     if(m===1||m===2||m===5||(m===4&&pad)||(m===3&&!pad)||(m===4&&!pad))
       h+=pct("dzi",P(2),0,90,pad?"Dead zone (centre)":"Dead zone",m===1||m===2?"how far before a direction fires":pad?"finger inside it = nothing":"");
     if(m===3) h+=slider("asp",sp,pad?50:50,pad?20000:10000,10,"Sensitivity",pad?"counts / swipe":"counts / s",pad?"mouse counts for a swipe across the whole pad":"mouse counts per second at full tilt");
-    if(m===3&&!pad&&!ccust) h+=slider("crv",cv||2,0.5,4,0.05,"Response curve","×","2.0 default · 1.0 linear");
+    if(m===3&&!pad&&!ccust) h+=slider("crv",cv||2,0.01,4,0.01,"Response curve","×","2.0 default · 1.0 linear");
     if(crvMode){ h+=`<div class="row2"><label>Response</label><select id="crvmode"><option value="0">curve exponent (slider)</option><option value="1">custom curve — 4 points (as in Steam)</option></select><small>${ccust?`one curve for the ${cside?"right":"left"} stick, in every mode and layer of this profile`:""}</small></div>`;
       if(ccust) h+=crvHtml("crvS",cur,cside,"stick deflection",m===3?"cursor speed":"to the game"); }
     if(m===4&&!pad) h+=slider("asp",sp/100,0.1,50,0.1,"Speed","notches / s","at full tilt");
@@ -847,7 +847,7 @@ function editor(){
     trig=`<div class="trigbox"><div class="row2"><label>Trigger mode</label><select id="tmode"><option value="0">Simple threshold — soft and full independent</option><option value="1">Hair trigger — soft on any further pull, off on any release</option><option value="2">Hip fire — quick full pull = full only; slow = soft, then full too</option><option value="3">Hip fire exclusive — soft and full never together</option></select><small>applies to this trigger in this profile</small></div>
       ${tm!==1?pct("tsp",softPct(tt),1,100,"Soft pull point","how far the trigger is pulled before soft pull fires; full pull = the click at the end"):""}
       ${tm>=2?slider("thip",U16(106+2*tt)||75,20,400,5,"Hip fire window","ms","pull to the click faster than this = hip fire (full only); Steam: aggressive ≈ 40, normal ≈ 75, relaxed ≈ 150"):""}
-      ${slider("tcv",(U16(TCURVE+2*tt)||100)/100,0.3,4,0.05,"Analog response curve","×","1.0 linear · above = finer at the start of the pull (to Steam and the Xbox pad)")}${pct("tra",U16(110+4*tt)/100,0,90,"Analog start","Steam sees 0 until here (when soft pull is not bound)")}${pct("tre",(U16(112+4*tt)||10000)/100,10,100,"Analog end","Steam sees 100 % from here")}</div>`; }
+      ${slider("tcv",(U16(TCURVE+2*tt)||100)/100,0.01,4,0.01,"Analog response curve","×","1.0 linear · above = finer at the start of the pull (to Steam and the Xbox pad)")}${pct("tra",U16(110+4*tt)/100,0,90,"Analog start","Steam sees 0 until here (when soft pull is not bound)")}${pct("tre",(U16(112+4*tt)||10000)/100,10,100,"Analog end","Steam sees 100 % from here")}</div>`; }
   const trigLink = s===27||s===23 ? `<p class="note">Full pull = the click at the end of the trigger. <a href="#" id="tlink">Soft pull →</a></p>` : s===58||s===59 ? `<p class="note"><a href="#" id="tlink">Full pull →</a></p>` : "";
   const back = par||(s>=10&&s<=13?"dp":null);
   /* sources the firmware only ever taps: radial slices, scroll wheel steps, swipes */
@@ -1392,14 +1392,14 @@ const GY=[
  ["gm_qt_ms","Quick turn time","num",[0,500,10],1,"ms, 0 = instant"],
  ["gm_output","Gyro drives","sel",[[0,"the mouse"],[1,"joystick camera — right stick"],[2,"joystick camera — left stick"],[3,"joystick deflection — right stick"],[4,"joystick deflection — left stick"]],1,""],
  ["gj_tilt","Deflection: full at","num",[5,90,1],1,"° of tilt since the gyro turned on"],
- ["gm_curve","Response curve","num",[0.5,4,0.1],10,"1.0 = linear (true 1:1) · above: slow turns move less (steadier aim) · below: slow turns move more, the hand’s shake too"],
+ ["gm_curve","Response curve","num",[0.01,4,0.01],10,"1.0 = linear (true 1:1) · above: slow turns move less (steadier aim) · below: slow turns move more, the hand’s shake too"],
  ["gm_accel","Acceleration","num",[0,400,5],1,"% extra speed at fast turns; 0 = off"],
  ["gm_accel_lo","Acceleration starts at","num",[0,1000,5],1,"°/s"],
  ["gm_accel_hi","Acceleration full at","num",[1,2000,5],1,"°/s"],
  ["gj_max","Camera: full deflection at","num",[10,2000,5],1,"°/s of turning = stick fully pushed"],
  ["gj_dz","Dead zone","num",[0,200,0.1],10,"°/s (camera) or ° (deflection)"],
  ["gj_anti","Anti dead zone","num",[0,90,0.1],10,"% — set it to the game’s stick dead zone"],
- ["gj_curve","Response curve","num",[0.2,4,0.01],100,"1.0 = linear; 1 ÷ the game’s curve"],
+ ["gj_curve","Response curve","num",[0.01,4,0.01],100,"1.0 = linear; 1 ÷ the game’s curve"],
  ["gm_act_button2","Second activation button","sel",BTNOPTS,1,"either button activates the gyro (same mode)"],
  ["gm_smooth","Precision smoothing","num",[0,100,0.5],10,"°/s: slower turns are smoothed (hides hand tremor); 0 = off"],
  ["gm_ratchet","Ratchet (pause) button","sel",BTNOPTS,1,"while held the gyro stops moving — re-centre your hands, then let go"],
@@ -1554,12 +1554,15 @@ async function gyRead(){
       if(kind==="auto"){ const au=v===-32768; gyEl("ga_"+n).checked=au; gyEl("g_"+n).disabled=au; gyEl("g_"+n).value=au?"":v; gyEl("ga_"+n).onchange=e=>{ gyEl("g_"+n).disabled=e.target.checked; }; continue; }
       gyEl("g_"+n).value=scale!==1?(v/scale).toFixed(2):String(v);
     }
+    /* v51.16: the gyro mouse curve to 0.01 (gm_curve_f x100; 0 = the old gm_curve x10) */
+    gmFine=await cfgGet("gm_curve_f"); if(gmFine>0) gyEl("g_gm_curve").value=(gmFine/100).toFixed(2);
     gyGlobFsr=await cfgGet("gyro_fsr"); gyFsrWarn();
     if(fwCrv){ const d=await crvRead(CRV_G); if(d){ crv[CRV_G].set(d); crvDirtyG=false; } gyCrvRender(); }
     await gmOnRefresh();
     $("#gyStatus").innerHTML='<span class="ok">read</span>';
   }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
+let gmFine; /* gm_curve_f as read: null = firmware without it */
 async function put(n,v,save){ await cfgPut(n,v,save,true); }
 async function gyWrite(save){
   try{
@@ -1569,6 +1572,13 @@ async function gyWrite(save){
         if(a==="y"){ const t=lo; lo=-hi; hi=-t; } await put(`gyro_band_${a}_lo`,Math.max(-2000,Math.min(0,lo)),save); await put(`gyro_band_${a}_hi`,Math.max(0,Math.min(2000,hi)),save); continue; }
       if(kind==="gband"){ const a=n.slice(4); await put(`gm_band_${a}_lo`,Math.max(-2000,Math.min(0,Math.round((+gyEl(`g_${n}_lo`).value||0)*100))),save); await put(`gm_band_${a}_hi`,Math.max(0,Math.min(2000,Math.round((+gyEl(`g_${n}_hi`).value||0)*100))),save); continue; }
       if(n==="cal360"){ const c=Math.max(10,Math.round(+gyEl("g_cal360").value||16364)); await put("gm_cal_hi",Math.floor(c/32768),save); await put("gm_cal_lo",c%32768,save); continue; }
+      /* the curve: the old setting (x10, 0.5..4.0) for older firmware, the fine one (x100) where there is one */
+      if(n==="gm_curve"){ if(gyEl("g_gm_curve").value==="") continue; const c=+gyEl("g_gm_curve").value;
+        await put("gm_curve",Math.max(5,Math.min(40,Math.round(c*10))),save);
+        if(gmFine===undefined) gmFine=await cfgGet("gm_curve_f");
+        if(gmFine!==null){ const f=Math.max(1,Math.min(400,Math.round(c*100))); await put("gm_curve_f",f===Math.round(c*10)*10?0:f,save); gmFine=f; }
+        else if(c<0.5) $("#gyStatus").innerHTML='<span class="warn">this firmware takes the curve from 0.5: update to v51.16+ for less</span>';
+        continue; }
       let v;
       if(kind==="auto"&&gyEl("ga_"+n).checked) v=-32768;
       else{ const raw=+gyEl("g_"+n).value; if(gyEl("g_"+n).value==="") continue; v=Math.round(raw*(scale||1)); }
@@ -1736,10 +1746,14 @@ function gyInputs(on){ for(const [n,,kind] of GY){ if(n==="#") continue; const p
     document.querySelectorAll(`#gyCards [id^="g_${n}"],#gyCards [id^="ga_${n}"]`).forEach(e=>{ e.disabled=on&&!prof; e.closest(".row")&&e.closest(".row").classList.toggle("dim",on&&!prof); }); } }
 function gyFromProfile(){ const b=prof[cur], dv=new DataView(b.buffer);
   GKEYS.forEach((n,k)=>{ const e=document.getElementById("g_"+n); if(!e) return; const v=dv.getInt16(44+k*2,true), sc=(GYI[n]||[])[4]||1; e.value=sc!==1?(v/sc).toFixed(2):String(v); });
-  for(const [n,o] of Object.entries(GPX)){ const e=document.getElementById("g_"+n), v=dv.getInt16(o,true); if(e&&v) e.value=String(v); } }
+  for(const [n,o] of Object.entries(GPX)){ const e=document.getElementById("g_"+n), v=dv.getInt16(o,true); if(e&&v) e.value=String(v); }
+  { const f=dv.getUint16(GYX+14,true), e=document.getElementById("g_gm_curve"); if(e&&f>0) e.value=(f/100).toFixed(2); } }
 function gyToProfile(){ const b=prof[cur], dv=new DataView(b.buffer);
   GKEYS.forEach((n,k)=>{ const e=document.getElementById("g_"+n); if(!e||e.value==="") return; const sc=(GYI[n]||[])[4]||1; dv.setInt16(44+k*2,Math.round(+e.value*sc),true); });
-  for(const [n,o] of Object.entries(GPX)){ const e=document.getElementById("g_"+n); if(e&&e.value!=="") dv.setInt16(o,+e.value,true); } }
+  for(const [n,o] of Object.entries(GPX)){ const e=document.getElementById("g_"+n); if(e&&e.value!=="") dv.setInt16(o,+e.value,true); }
+  /* the gyro mouse curve: the x10 slot in its range (0.5..4), the fine one (x100, v51.16 firmware) when it says more */
+  { const e=document.getElementById("g_gm_curve"); if(e&&e.value!==""){ const c=+e.value, k=GKEYS.indexOf("gm_curve"), o10=Math.max(5,Math.min(40,Math.round(c*10))), f=Math.max(1,Math.min(400,Math.round(c*100)));
+    dv.setInt16(44+k*2,o10,true); dv.setUint16(GYX+14,f===o10*10?0:f,true); } } }
 function gyScopeShow(){ const p=gyScope()==="p", b=prof[cur];
   $("#gyPflags").hidden=!p; $("#gySave").hidden=p; $("#gyApply").textContent=p?"Put in profile":"Apply"; $("#gyOwn").checked=(b[17]&2)!==0; $("#gyAuto").checked=(b[17]&4)!==0;
   $("#gyScopeNote").innerHTML=p?`Profile ${cur+1}${nameOf(b)?" “"+nameOf(b)+"”":""}: its own gyro range, gyro mouse / joystick, activation, ratchet and quick turns (greyed settings are global). <b>Apply</b> puts the values in the profile — then <b>Save to controller</b> on “Buttons &amp; profiles”.`

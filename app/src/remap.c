@@ -1863,6 +1863,12 @@ bool remap_gyro_value(int id, int16_t *value)
 	{
 		return false;
 	}
+	if(id == SC26RE_CFG_GM_CURVE_F)
+	{
+		/* the profile's fine curve; 0 = its gm_curve slot (x10) decides */
+		*value = (int16_t)MIN(p->ext.gyx.gm_curve_f, 400U);
+		return true;
+	}
 	if(id == SC26RE_CFG_GYRO_FSR)
 	{
 		int16_t f = p->gyro_fsr;
