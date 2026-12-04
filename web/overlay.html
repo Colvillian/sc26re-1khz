@@ -24,6 +24,9 @@
   #menu{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
   #toast{position:fixed;left:50%;top:8%;transform:translate(-50%,-50%);background:rgba(14,19,30,.9);border:1px solid #2f7fe0;border-radius:12px;padding:10px 18px;font-size:20px;font-weight:600;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
   #toast.on{opacity:1}
+  /* the settings button, top right: shows while the mouse moves over the window (so it is not recorded) */
+  #uiBtn{position:fixed;top:8px;right:8px;z-index:20;width:34px;height:34px;padding:0;font-size:18px;opacity:0;transition:opacity .4s}
+  #uiBtn.show,#uiBtn:hover{opacity:.9}
 </style>
 <script src="actnames.js"></script>
 <script src="overlay_settings.js"></script>
@@ -37,10 +40,15 @@
 <canvas id="menu"></canvas>
 <div id="toast"></div>
 <div id="loading">loading the 3D model…</div>
+<button id="uiBtn" title="show / hide the settings (H)">⚙</button>
 <div id="ui">
   <h1>SC2 <span>3D Overlay</span></h1>
   <div class="row"><button class="primary" id="connect">Connect controller</button><span id="status" class="note">not connected</span><span id="batt" class="note" hidden style="margin-left:8px;font-weight:600"></span></div>
   <div class="row"><button id="arrange" title="sample menus and the 3D controller's area: drag them where you want them, mouse wheel = size">Arrange on screen</button></div>
+  <div class="row" id="winRow"><label title="the 3D controller and / or the radial and touch menus in a small window of their own; while it is open this page leaves them out">Own window</label>
+    <select id="winPart"><option value="model">3D controller</option><option value="menu">radial / touch menus</option><option value="both">both</option></select>
+    <button id="winOpen" title="a normal small window: put it anywhere (a game in full screen covers it)">Open</button>
+    <button id="winTop" title="a window that stays on top of everything, the game too (Chrome / Edge 116+; one such window at a time)">On top</button></div>
   <div id="setRows"></div>
   <script>document.getElementById("setRows").innerHTML = OVS.groups.map(g => `<h2 class="ovh">${g.name}</h2>` + OVS.rows(g.g)).join("");</script>
   <p class="note">For recording: in OBS add a <b>Window Capture</b> of this browser window and a <b>Chroma Key</b> filter (green). OBS’s Browser Source cannot open the controller (no WebHID). <b>H</b> hides this panel, <b>R</b> recenters, drag with the mouse to turn the view (double-click resets it). “Native” (sc26re v51+) shows what your hands do even when the remapper is on; “what Steam receives” shows the pad after remapping.</p>
@@ -66,7 +74,12 @@ const APP = QS.has("app");
 /* the app (1.4+) runs two windows: ?part=model, a small one only around the 3D controller, and
  * ?part=menu, the whole screen, shown only while a radial / touch menu, the profile name or the
  * arrange mode is on it. A see-through window over the whole screen costs the game a lot. */
-const PART = APP ? QS.get("part") || "" : "", MODEL_ONLY = PART === "model", MENU_ONLY = PART === "menu";
+/* ?sub: a small window of its own opened from this page ("Own window"), with ?part as in the app */
+const SUB = QS.has("sub");
+const PART = APP || SUB || IN_TAB ? QS.get("part") || "" : "", MODEL_ONLY = PART === "model", MENU_ONLY = PART === "menu";
+if (SUB) $("#ui").classList.add("hidden");
+/* parts shown in an own window just now: this page leaves them out (and stops reading for them) */
+const AWAY = { model: 0, menu: 0 };
 const stored = OVS.read(SET_KEY);
 OVS.apply(document, Object.assign({}, IN_TAB ? OVS.tabDefaults : {}, APP ? OVS.appDefaults : {}, stored));
 function saveSet() { OVS.showVals(document); try { localStorage.setItem(SET_KEY, JSON.stringify(OVS.collect(document))); } catch (e) {} }
@@ -387,7 +400,7 @@ setInterval(() => { const n = rawN; rawN = 0; if (!devs.length) return;
   if (MENU_ONLY) return;
   let fails = 0, levelT = 0, asked = 0;
   for (;;) {
-    if (!devs.length || $("#src").value !== "raw") { rawAng = qNat = null; await new Promise(r => setTimeout(r, 200)); continue; }
+    if (!devs.length || $("#src").value !== "raw" || AWAY.model) { rawAng = qNat = null; await new Promise(r => setTimeout(r, 200)); continue; }
     /* at most 250 reads a second: the pad reports keep the model moving in between, and Steam and
      * the remapper page share the channel */
     const wait = asked + 4 - performance.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait));
@@ -535,7 +548,7 @@ if (!MENU_ONLY) SCB.poll(path => devs.length ? readPath(path) : Promise.reject(n
 (async function menuLoop() {
   if (MODEL_ONLY) return;
   for (;;) {
-    if (!devs.length || (!$("#menuOn").checked && !$("#toastOn").checked) || menuOk === false) { await new Promise(r => setTimeout(r, menuOk === false ? 3000 : 250)); if (menuOk === false && devs.length) menuOk = null; continue; }
+    if (!devs.length || (!$("#menuOn").checked && !$("#toastOn").checked) || menuOk === false || AWAY.menu) { await new Promise(r => setTimeout(r, menuOk === false ? 3000 : 250)); if (menuOk === false && devs.length) menuOk = null; continue; }
     let b = null; try { b = await readPath("sc26re/osd"); } catch (e) { await new Promise(r => setTimeout(r, 100)); continue; }
     if (!b || !b.length) { menuOk = false; menuSt = null; continue; } /* firmware before v51 test 84 */
     if (b.length !== 52) { await new Promise(r => setTimeout(r, 20)); continue; } /* another page's reply that happens to carry the same tag */
@@ -630,6 +643,7 @@ if (MENU_ONLY && window.sc26reApp && sc26reApp.menuShow) setInterval(() => {
 }, 20);
 function drawMenu(now) {
   if (MODEL_ONLY) return;
+  if (AWAY.menu && !editOn) { if (menuDrawn) { const cv = $("#menu"); cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); menuDrawn = false; } $("#toast").classList.remove("on"); return; }
   if (toastT && now - toastT > 1600) { $("#toast").classList.remove("on"); toastT = 0; }
   const want = editOn || (menuSt && menuSt.menus.length && $("#menuOn").checked && now - menuSeen <= 500);
   if (!want && !menuDrawn) return;
@@ -802,7 +816,7 @@ const BL = (() => {
     if (MENU_ONLY) return;
     let remapT = 0, lastDev = null;
     for (;;) {
-      if (!devs.length || !$("#bindOn").checked) { await new Promise(r => setTimeout(r, 300)); if (!devs.length) { loaded = false; want = true; } continue; }
+      if (!devs.length || !$("#bindOn").checked || AWAY.model) { await new Promise(r => setTimeout(r, 300)); if (!devs.length) { loaded = false; want = true; } continue; }
       const d = featDev(); if (d !== lastDev) { lastDev = d; want = true; }
       try {
         const now = performance.now();
@@ -935,7 +949,7 @@ const RAT = { fw: null, cfg: null, tog: false, prev: 0 };
   let cfgT = 0;
   for (;;) {
     const m = $("#ratchet").value;
-    if (!devs.length || m === "always" || m === "steam") { await new Promise(r => setTimeout(r, 250)); continue; }
+    if (!devs.length || m === "always" || m === "steam" || AWAY.model) { await new Promise(r => setTimeout(r, 250)); continue; }
     try {
       if (m === "gmfw" && RAT.fwOk !== false) {
         const b = await readPath("sc26re/gm_state");
@@ -975,6 +989,40 @@ function gyroActive() {
 }
 if (location.hash === "#debug") window.__rat = RAT;
 
+/* ---------- own windows: the 3D controller / the menus in a small window ----------
+ * Open: a normal popup (any size, anywhere); On top: Chrome's Document Picture-in-Picture (stays over
+ * the game; one at a time). Both load this page with ?sub&part; the settings are this page's. */
+let pipWin = null; const popWins = {};
+const WIN = { model: [420, 340], menu: [560, 520], both: [620, 560] };
+function partUrl(part) { return new URL("overlay.html?sub=1" + (part === "both" ? "" : "&part=" + part), location.href).href; }
+function goAway(part, d) { if (part !== "menu") AWAY.model = Math.max(0, AWAY.model + d); if (part !== "model") AWAY.menu = Math.max(0, AWAY.menu + d); ovDirty = true; }
+$("#winOpen").onclick = () => {
+  const part = $("#winPart").value, [w, h] = WIN[part];
+  if (popWins[part] && !popWins[part].closed) { popWins[part].focus(); return; } /* already open: to the front */
+  const win = window.open(partUrl(part), "sc2ov_" + part, `popup,width=${w},height=${h}`);
+  if (!win) { $("#status").innerHTML = '<span class="err">the browser blocked the window (allow pop-ups for this site)</span>'; return; }
+  popWins[part] = win; goAway(part, 1);
+  const t = setInterval(() => { if (win.closed) { clearInterval(t); goAway(part, -1); } }, 500);
+};
+$("#winTop").onclick = async () => {
+  if (!("documentPictureInPicture" in window)) { $("#status").innerHTML = '<span class="err">this browser cannot keep a window on top (Chrome / Edge 116+); use Open</span>'; return; }
+  if (pipWin) { pipWin.close(); return; }
+  const part = $("#winPart").value, [w, h] = WIN[part];
+  try {
+    const win = await documentPictureInPicture.requestWindow({ width: w, height: h }); pipWin = win; goAway(part, 1);
+    win.document.title = "SC2 overlay"; win.document.body.style.cssText = "margin:0;height:100vh;overflow:hidden;background:transparent";
+    const f = win.document.createElement("iframe"); f.src = partUrl(part); f.allow = "hid"; f.style.cssText = "border:0;width:100%;height:100%;display:block"; win.document.body.appendChild(f);
+    $("#winTop").textContent = "Close on top";
+    win.addEventListener("pagehide", () => { pipWin = null; goAway(part, -1); $("#winTop").textContent = "On top"; });
+  } catch (e) { $("#status").innerHTML = `<span class="err">${e.message}</span>`; }
+};
+/* the app and the small windows themselves: no own windows from there */
+if (APP || SUB || IN_TAB) $("#winRow").hidden = true;
+/* the settings button: a click shows / hides the panel (as H does); it shows while the mouse moves */
+if (APP) $("#uiBtn").hidden = true;
+$("#uiBtn").onclick = () => $("#ui").classList.toggle("hidden");
+{ let t = 0; addEventListener("mousemove", () => { $("#uiBtn").classList.add("show"); clearTimeout(t); t = setTimeout(() => $("#uiBtn").classList.remove("show"), 2500); }); }
+
 /* ---------- render ---------- */
 let lastFrame = 0, fpsN = 0, fpsT = performance.now();
 function frame(now) {
@@ -1004,11 +1052,11 @@ function frame(now) {
   /* popped triggers stand above the top: aim a little higher so the whole set is in the frame */
   const lift = $("#popTrig").checked ? 1.6 : 0;
   camera.position.set(0, lift, dist); camera.lookAt(0, lift, 0);
-  $("#view").style.visibility = $("#modelOn").checked && !MENU_ONLY ? "" : "hidden";
+  $("#view").style.visibility = $("#modelOn").checked && !MENU_ONLY && !AWAY.model ? "" : "hidden";
   /* draw only when something changed: the pose, the inputs, a setting, the size; once a second
    * anyway (settings that arrive without an event). A resting controller then costs ~1 frame/s. */
   const mq = model.quaternion, sig = [mq.x, mq.y, mq.z, mq.w].map(v => v.toFixed(5)).join() + JSON.stringify(st) + dist + lift + ready + loadGen + renderer.domElement.width + "x" + renderer.domElement.height;
-  if ($("#modelOn").checked && !MENU_ONLY && (ovDirty || sig !== lastSig || now - lastDraw > 1000)) {
+  if ($("#modelOn").checked && !MENU_ONLY && !AWAY.model && (ovDirty || sig !== lastSig || now - lastDraw > 1000)) {
     renderer.render(scene, camera); drawBinds(); lastSig = sig; lastDraw = now; ovDirty = false; drawN++;
   }
   drawMenu(now);
