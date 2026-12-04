@@ -13,6 +13,7 @@
   #ui h1{font-size:15px;margin:0 0 6px} #ui h1 span{color:#5fb3ff}
   #ui .row{display:flex;align-items:center;gap:8px;margin:5px 0;flex-wrap:wrap}
   #ui label{color:#a9b6cc} #ui input[type=range]{width:120px}
+  #ui input[type=number]{background:#1a2438;color:#e8f1ff;border:1px solid #34476b;border-radius:6px;padding:2px 4px;font:inherit}
   select{background:#1a2438;color:#e8f1ff;border:1px solid #34476b;border-radius:6px;padding:3px 5px;font:inherit;max-width:300px}
   button{background:#22304a;color:#e8f1ff;border:1px solid #34476b;border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit}
   button.primary{background:#2f7fe0;border-color:#2f7fe0}
@@ -78,11 +79,7 @@ SET_IDS.forEach(k => { $("#" + k).addEventListener("input", saveSet); $("#" + k)
 /* gravity pull: 1..100 -> 10 s .. 0.1 s to close most of the gap; heading pull: 1..100 -> 60 s .. 1 s */
 const levelTau = () => 10 * Math.pow(0.01, (+$("#levelK").value - 1) / 99);
 const yawTau = () => 60 * Math.pow(1 / 60, (+$("#yawK").value - 1) / 99);
-function showSet() {
-  $("#sensV").textContent = (+$("#sens").value / 100).toFixed(2) + "×";
-  $("#levelV").textContent = levelTau().toFixed(levelTau() < 1 ? 2 : 1) + " s";
-  $("#yawV").textContent = yawTau().toFixed(yawTau() < 10 ? 1 : 0) + " s";
-}
+function showSet() { OVS.showVals(document); } /* the typed-value boxes show the factor and the seconds */
 ["sens", "levelK", "yawK"].forEach(k => $("#" + k).addEventListener("input", showSet)); showSet();
 window.addEventListener("keydown", e => { if (e.key === "h" || e.key === "H") $("#ui").classList.toggle("hidden"); if (e.key === "r" || e.key === "R") recenter(); });
 
