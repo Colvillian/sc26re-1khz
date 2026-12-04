@@ -804,7 +804,7 @@ const tagText = ic => ic.map(k => typeof k === "string" ? (TAG[k] ?? k) : k.n ==
 function layBlock(c, rows, fs, maxW) {
   const lay = rows.map(r => { let px = fs * r.s; c.font = FONT(px); let tw = r.t ? c.measureText(r.t).width : 0;
     if (maxW && tw > maxW) { px *= Math.max(0.55, maxW / tw); c.font = FONT(px); tw = c.measureText(r.t).width; }
-    const tag = r.ic.length ? tagText(r.ic) : "", th = tag ? Math.max(9, fs * r.s * 0.58) : 0;
+    const tag = r.ic.length ? tagText(r.ic) : "", th = tag ? Math.max(8, fs * r.s * 0.44) : 0;
     c.font = FONT(th); const iw = tag ? c.measureText(tag).width : 0;
     return { r, px, tw, tag, th, iw, h: (tag ? th * 1.05 : 0) + (r.t ? px * 1.08 : 0) }; });
   return { lay, h: lay.reduce((h, l) => h + l.h, 0), w: Math.max(0, ...lay.map(l => Math.max(l.tw, l.iw))) };
