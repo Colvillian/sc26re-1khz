@@ -104,7 +104,7 @@
     const bRead = async (pre, size) => { const out = new Uint8Array(size); for (let o = 0; o < size;) { const x = await rd(pre + '/' + o.toString(16)); if (!x.length) return null; out.set(x.slice(0, size - o), o); o += x.length; } return out; };
     const bWrite = async (pre, b) => { for (let a = 0; a < 4; a++) { for (let o = 0; o < b.length; o += 40) await snd(pre + '/' + o.toString(16), 0xEE, Array.from(b.slice(o, o + 40))); await snd(pre, 0xEF); const r = await bRead(pre, b.length); if (r && r.every((v, k) => v === b[k])) return true; } return false; };
     const bk = { prof3: await bRead('sc26re/rmp/3', 3232), acc3: await bRead('sc26re/acc/3', 32), rp: await get('remap_profile'), on: await get('remap_on'), fsr: await get('gyro_fsr') };
-    const ev = []; const H = e => { if (e.reportId !== 0x42 || e.data.byteLength < 17) return; const d = e.data, v = [9, 11, 13, 15].map(o => d.getInt16(o, true)); if (v.some(x => Math.abs(x) > 30000)) ev.push([Math.round(performance.now()), v]); };
+    const ev = []; const H = e => { if ((e.reportId !== 0x42 && e.reportId !== 0x45) || e.data.byteLength < 17) return; const d = e.data, v = [9, 11, 13, 15].map(o => d.getInt16(o, true)); if (v.some(x => Math.abs(x) > 30000)) ev.push([Math.round(performance.now()), v]); };
     const ds = await navigator.hid.getDevices(); let quiet = 0, err = null; const marks = [];
     try {
       const pb = new Uint8Array(3232); pb[0] = 0xA7; pb[1] = 8; pb.set(new TextEncoder().encode('settle'), 2); await bWrite('sc26re/rmp/3', pb);

@@ -72,7 +72,7 @@
   // over 60 reports; null when the controller moves (then nothing can be said)
   async function gravity() {
     if (!D) return null;
-    const m = []; const H = e => { if (e.reportId !== 0x42 || e.data.byteLength < 39) return; const d = e.data, x = d.getInt16(33, true), y = d.getInt16(35, true), z = d.getInt16(37, true); m.push(Math.hypot(x, y, z)); };
+    const m = []; const H = e => { if ((e.reportId !== 0x42 && e.reportId !== 0x45) || e.data.byteLength < 39) return; const d = e.data, x = d.getInt16(33, true), y = d.getInt16(35, true), z = d.getInt16(37, true); m.push(Math.hypot(x, y, z)); };
     D.addEventListener('inputreport', H); await sleep(80); D.removeEventListener('inputreport', H);
     if (m.length < 20) return null;
     m.sort((a, b) => a - b); const med = m[m.length >> 1];
