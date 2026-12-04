@@ -987,7 +987,7 @@ navigator.hid&&navigator.hid.addEventListener("disconnect",e=>{ devs=devs.filter
 let lastBtn=0;
 let lastRep=null;
 let remapOn=false, rawAt=0, rawTsR=null;
-function onReport(e){ if(e.reportId!==0x42) return; rate.set(e.device,1); if(!ctlDev) ctlDev=e.device; if(e.device!==ctlDev||e.data.byteLength<5) return;
+function onReport(e){ if(e.reportId!==0x42&&e.reportId!==0x45) return; /* 0x45 = the same layout over Bluetooth */ rate.set(e.device,1); if(!ctlDev) ctlDev=e.device; if(e.device!==ctlDev||e.data.byteLength<5) return;
   if(performance.now()-rawAt<300) return; /* the physical state comes from sc26re/raw */
   lastBtn=e.data.getUint32(1,true); if(e.data.byteLength>=29) lastRep=e.data; }
 /* while the remapper is on, remapped inputs are missing from the pad report: the
@@ -1515,7 +1515,21 @@ async function gyWrite(save){
     $("#gyStatus").innerHTML=`<span class="ok">${save?"saved":"applied until power-off"}</span>`;
   }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
-async function gmOnRefresh(){ const on=await cfgGet("gm_enabled"); $("#gmOn").innerHTML="Gyro mouse <b>"+(on?"ON":"off")+"</b>"; $("#gmOn").className="sw"+(on?" on":""); }
+function gmOnShow(on){ $("#gmOn").innerHTML="Gyro mouse <b>"+(on?"ON":"off")+"</b>"; $("#gmOn").className="sw"+(on?" on":""); }
+async function gmOnRefresh(){ gmOnShow(await cfgGet("gm_enabled")); }
+/* the pad toggles both on its own (Steam + Menu, Steam + View): read them back every 1.5 s while
+ * connected and the tab is visible (two short reads; paused while profiles are read or saved) */
+{ let busy=false;
+  const sync=async()=>{
+    if(busy||!devs.length||document.hidden||bulk) return;
+    busy=true;
+    try{
+      const on=await cfgGet("remap_on");
+      if(on!==null){ remapOn=!!on; $("#onoff").innerHTML="Remapper <b>"+(on?"ON":"off")+"</b>"; $("#onoff").className="sw"+(on?" on":""); }
+      const gm=await cfgGet("gm_enabled"); if(gm!==null) gmOnShow(gm);
+    }catch(e){}
+    busy=false; };
+  setInterval(sync,1500); document.addEventListener("visibilitychange",sync); }
 $("#gyRead").onclick=gyRead; $("#gyApply").onclick=()=>gyWrite(false); $("#gySave").onclick=()=>gyWrite(true);
 $("#gmOn").onclick=async()=>{ try{ const on=await cfgGet("gm_enabled"); await cfgPut("gm_enabled",on?0:1,false); await gmOnRefresh(); }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; } };
 gyBuild(); gyCrvRender();
