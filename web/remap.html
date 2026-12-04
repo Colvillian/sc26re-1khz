@@ -1027,7 +1027,7 @@ async function refreshState(){
   $("#activeProf").value=String(p||0);
   { const po=await cfgGet("pad_out"); padOutNow=po; $("#padoutL").hidden=po===null; if(po!==null) $("#padout").value=String(po);
     const xg=po===null?null:await cfgGet("xi_guide").catch(()=>null); $("#xiguideL").hidden=xg===null||po!==1; if(xg!==null) $("#xiguide").checked=xg===1; }
-  $("#status").textContent=`connected · ${ctl().productId===0x1302?"USB cable":"Puck"}`; $("#status").className="chip ok";
+  $("#status").textContent=`connected · ${({0x1302:"USB cable",0x1303:"Bluetooth"})[ctl().productId]||"Puck"}`; $("#status").className="chip ok";
   updXbWarn();
 }
 /* the profile sends to the Xbox pad, which needs Pad output Steam + Xbox / Xbox only and the cable */
