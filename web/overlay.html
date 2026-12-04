@@ -107,7 +107,7 @@ function gyroStep(gx, gy, gz, dt) {
  * rate (1 kHz pad reports, a few hundred native reads, fewer on a busy PC): half a second to
  * close most of the gap, only while the controller feels about 1 g (not while it is swung). */
 function levelStep(acc, dt) {
-  if (!$("#level").checked) return;
+  if (!$("#gravity").checked) return;
   const al = Math.hypot(...acc); if (!(al > 12300 && al < 20500)) return;
   const up = qrot(q, acc.map(v => v / al));
   const c = [up[1], -up[0], 0], s = Math.hypot(...c); /* up x (0, 0, 1) */
@@ -711,25 +711,18 @@ const BL = (() => {
       const [ab, ao] = analog(i), m = ab[ao], pad = i >= 2, c = actText(clk);
       /* outer ring (or inside the radius: "inner ring"), in every mode but a pad left to Steam */
       const ringOn = !(pad && m === 0) && (ab[ao + 12] | (ab[ao + 13] << 8)) > 0 && m !== 11, ring = ringOn ? actText(60 + i) : null, inner = !!(ab[ao + 1] & 2);
-      if (m === 1 || m === 2) {
-        /* D-pad 4 / 8-way: each direction where it is (8-way diagonals press two of them) */
-        const L = [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]].map(([j, dx, dy]) => ({ t: actText(d0 + j) || "", dx, dy, s: .8 })).filter(x => x.t);
-        /* the centre: the inner ring, else the click; what does not fit goes below, one line each */
-        const below = [];
-        if (ring) (inner ? L.push({ t: "◦ " + ring, dx: 0, dy: 0, s: .6 }) : below.push("◯ " + ring));
-        if (c) (ring && inner ? below.push("click " + c) : L.push({ t: "click " + c, dx: 0, dy: 0, s: .6 }));
-        below.forEach((t, k) => L.push({ t, dx: 0, dy: (pad ? -.95 : -1.35) - k * .35, s: .6 }));
-        out[part] = L; continue;
+      /* D-pad 4 / 8-way: each direction where it is (8-way diagonals press two of them); other
+       * modes: the mode's name. The click in the very centre, smaller; the ring around it. */
+      const L = [];
+      if (m === 1 || m === 2) for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) { const t = actText(d0 + j); if (t) L.push({ t, dx, dy, s: .8 }); }
+      else {
+        const t = m === 0 ? (pad ? steam(n) : n) : m === 11 ? actText(pad ? 64 + i - 2 : 60 + i) || "Button" : (pad ? PAD_MODE : STICK_MODE)[m] || "";
+        if (!c && !ring) { out[part] = t; continue; }
+        if (t) L.push({ t, dx: 0, dy: c ? .38 : 0, s: 1 });
       }
-      let t;
-      if (m === 0) t = pad ? steam(n) : n;
-      else if (m === 11) t = actText(pad ? 64 + i - 2 : 60 + i) || "Button";
-      else t = (pad ? PAD_MODE : STICK_MODE)[m] || "";
-      if (ring) { const L = [{ t, dx: 0, dy: inner ? .3 : 0, s: 1 }], below = [];
-        (inner ? L.push({ t: "◦ " + ring, dx: 0, dy: -.25, s: .6 }) : below.push("◯ " + ring)); if (c) below.push("click " + c);
-        below.forEach((x, k) => L.push({ t: x, dx: 0, dy: (pad ? -.95 : -1.35) - k * .35, s: .6 })); out[part] = L.filter(x => x.t); continue; }
-      if (c) t += (t ? "\n" : "") + "click " + c;
-      out[part] = t;
+      if (c) L.push({ t: c, dx: 0, dy: 0, s: .55 });
+      if (ring) L.push({ ring: inner ? "in" : "out", t: ring });
+      out[part] = L;
     }
     return out;
   }
@@ -784,7 +777,26 @@ function drawBinds() {
     if (Array.isArray(text)) {
       /* items placed on the stick / pad: dx right, dy up (towards the triggers), in its radius */
       const R = part.startsWith("pad_") ? padHalf : 1.0, ex = new THREE.Vector3(1, 0, 0).applyQuaternion(model.quaternion), ey = new THREE.Vector3(0, 0, -1).applyQuaternion(model.quaternion);
+      const P = (dx, dy) => { const w = _bc.clone().addScaledVector(ex, dx * R).addScaledVector(ey, dy * R).project(camera); return [(w.x + 1) / 2 * W, (1 - w.y) / 2 * H]; };
       for (const it of text) {
+        if (it.ring) {
+          /* the ring: a circle around the stick / pad, arrows at the top and bottom (out: away from the
+           * centre, in: towards it), its binding under the bottom arrow */
+          const rr = part.startsWith("pad_") ? 1.0 : 1.18, al = .42;
+          c.lineWidth = Math.max(2, fs * 0.11); c.strokeStyle = col; c.fillStyle = col; c.shadowColor = "rgba(8,12,20,.9)"; c.shadowBlur = fs * 0.15;
+          c.beginPath(); for (let k = 0; k <= 48; k++) { const t = k / 48 * 2 * Math.PI, [px, py] = P(Math.cos(t) * rr, Math.sin(t) * rr); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke();
+          for (const sg of [1, -1]) {
+            const [x0, y0] = P(0, sg * (it.ring === "out" ? rr : rr + al)), [x1, y1] = P(0, sg * (it.ring === "out" ? rr + al : rr));
+            const an = Math.atan2(y1 - y0, x1 - x0), hl = fs * 0.45;
+            c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+            c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - hl * Math.cos(an - .5), y1 - hl * Math.sin(an - .5)); c.lineTo(x1 - hl * Math.cos(an + .5), y1 - hl * Math.sin(an + .5)); c.closePath(); c.fill();
+          }
+          c.shadowBlur = 0;
+          /* the binding on the ring, low, on the side towards the middle of the controller */
+          const lft = part.endsWith("_l"), ta = (lft ? -50 : -130) * Math.PI / 180, [tx, ty] = P(Math.cos(ta) * (rr + .12), Math.sin(ta) * (rr + .12));
+          c.textAlign = lft ? "left" : "right"; label(c, it.t, tx, ty, fs * .6, col); c.textAlign = "center";
+          continue;
+        }
         const w = _bc.clone().addScaledVector(ex, it.dx * R).addScaledVector(ey, it.dy * R).project(camera);
         let f2 = it.s; c.font = `700 ${fs * f2}px system-ui,Segoe UI,Roboto,sans-serif`; const tw = c.measureText(it.t).width, max = fs * (part.startsWith("pad_") ? 3.2 : 2.2); if (tw > max) f2 *= Math.max(0.55, max / tw);
         label(c, it.t, (w.x + 1) / 2 * W, (1 - w.y) / 2 * H, fs * f2, col);

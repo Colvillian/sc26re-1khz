@@ -42,7 +42,7 @@
       [{ t: "check", id: "gripShow", label: "grip sense shown through the body", def: true }],
       [{ t: "check", id: "useGyro", label: "gyro moves it", def: true }, { t: "button", id: "recenter", label: "Recenter (R)" }],
       [{ t: "range", id: "sens", label: "Gyro speed", min: 10, max: 300, def: 100, out: "sensV", title: "how far the model turns for a turn of the controller (1.00x = the same)" }],
-      [{ t: "check", id: "level", label: "correct tilt (gravity)", def: false, title: "pulls the model level with gravity (the accelerometer); the time is how long it takes to close most of a tilt error" }, { t: "range", id: "levelK", min: 1, max: 100, def: 50, out: "levelV" }],
+      [{ t: "check", id: "gravity", label: "tilt from the accelerometer", def: true, title: "the model\u2019s tilt (forward / back, sideways) follows gravity, so it stands as the controller does; the gyro still moves it in between. The time: how fast a tilt error closes" }, { t: "range", id: "levelK", min: 1, max: 100, def: 50, out: "levelV" }],
       [{ t: "check", id: "yawFix", label: "correct heading drift", def: false, title: "the heading drifts slowly (nothing measures it): pulls it back to where Recenter put it; the time is how long it takes" }, { t: "range", id: "yawK", min: 1, max: 100, def: 30, out: "yawV" }],
       [{ t: "check", id: "imuOn", label: "turn gyro on without Steam", def: false }],
       [{ t: "label", label: "Invert" }, { t: "check", id: "invP", label: "pitch", def: false }, { t: "check", id: "invY", label: "yaw", def: false }, { t: "check", id: "invR", label: "roll", def: false }],
