@@ -204,6 +204,12 @@
     </div>
   </div>
 
+  <div class="panel" id="imuBoot">
+    <h2>Gyro on from power-on (for adapters, e.g. Brook)</h2>
+    <p class="note">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller (as Valve's firmware does): it starts with the gyro on from then on, also after power-off. <b>Turn off</b> stores “off” again (the factory state: the gyro waits for the host).</p>
+    <div class="row"><button class="primary" id="imuBootOn">Turn on</button><button id="imuBootOff">Turn off</button><span class="note" id="imuBootSt"></span></div>
+  </div>
+
   <div class="panel">
     <h2>Pair with the Puck without Steam (SC26RE v51.15+)</h2>
     <div id="puckPair"></div>
@@ -567,6 +573,19 @@ setInterval(()=>{ if(devs.length && $("#imuOn").checked) imuMode(IMU_MODE_ON); }
 /* keep the controller from switching itself off while the page is open (v44+) */
 setInterval(()=>{ if(devs.length && $("#stayOn").checked){ const d=ctl(); if(d) featRead(d,"sc26re/awake").catch(()=>{}); } },2000);
 $("#imuOn").onchange=e=>imuMode(e.target.checked?IMU_MODE_ON:0);
+/* the gyro mode kept in the controller (settings/sensors/imu/mode, read at power-on, as Valve's firmware
+ * keeps the mode Steam set): stage it (also switches it now), store it, read it back */
+async function imuBoot(v){
+  const st=$("#imuBootSt"); if(!devs.length){ st.innerHTML='<span class="err">connect first</span>'; return; }
+  const path="settings/sensors/imu/mode"; let ok=0, last="";
+  for(const d of targets()){ try{ await fsend(d,1,pathCmd(0xEE,path,[v&255,(v>>8)&255])); await fsend(d,1,pathCmd(0xEF,path)); ok++; }catch(e){ last=e.message; } }
+  if(!ok){ st.innerHTML=`<span class="err">${last||"no reply"}</span>`; return; }
+  await new Promise(r=>setTimeout(r,150));
+  let back=null; try{ const b=await featRead(ctl(),path); back=b.length>=2?(b[0]|b[1]<<8):null; }catch(e){}
+  st.innerHTML=back===v?`<span class="ok">${v?"stored: the gyro is on from power-on":"stored: the gyro waits for the host again"}</span>`:`<span class="warn">sent, but it reads back ${back===null?"nothing":back} — try again</span>`;
+}
+$("#imuBootOn").onclick=()=>imuBoot(IMU_MODE_ON);
+$("#imuBootOff").onclick=()=>imuBoot(0);
 window.addEventListener("pagehide",()=>{ if(devs.length && $("#imuOn").checked) imuMode(0); });
 
 let trgDbg=[null,null];
