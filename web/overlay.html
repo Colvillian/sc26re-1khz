@@ -654,7 +654,7 @@ if (MODEL_ONLY) setInterval(placeView, 250);
 const BL = (() => {
   const PSZ = 3232, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
   /* parts of the profile the labels need: header..sbind, the extra bindings, the shifted clicks */
-  const RANGES = [[0, 2056], [XBIND, XBIND + 12 * 14], [SCLICK, SCLICK + 4 * 14]];
+  const ANX = 2968, RANGES = [[0, 2056], [XBIND, XBIND + 12 * 14], [ANX, ANX + 12 * 12], [SCLICK, SCLICK + 4 * 14]];
   const SHIFT_SRC = [[0,1,2,3],[13,10,12,11],[30,31,32,33,60],[34,35,36,37,61],[38,39,40,41,46,47,48,49,54,55,62,64],[42,43,44,45,50,51,52,53,56,57,63,65],[58,27],[59,23]];
   const SCLICK_SRC = [15, 5, 26, 22], SCLICK_GRP = [2, 3, 4, 5];
   const SIDX = {}, SGRP = {}, SCLK = {}; { let k = 0; SHIFT_SRC.forEach((l, g) => l.forEach(x => { SIDX[x] = k++; SGRP[x] = g; })); }
@@ -688,42 +688,77 @@ const BL = (() => {
     if (l && l[AN + i * 18] !== 0) return [l, AN + i * 18];
     const g = 2 + i; return (state.shift >> g) & 1 ? [p, SH + g * 20 + 2] : [p, AN + i * 18];
   }
-  const act = a => { let t = window.SCA ? SCA.short(a) : "0x" + a.toString(16); return t.replace(/^Pad /, "").replace(/^Xbox /, "XB ").replace(/^Layer: profile /, "Layer "); };
-  function actText(s) {
-    const r = binding(s); if (!r) return null; const [b, o] = r;
-    for (const [g, pre] of [[0, ""], [1, "hold "], [2, "2× "]]) {
-      const a = [0, 1, 2, 3].map(i => b[o + 1 + g * 4 + i]).filter(x => x);
-      if (a.length) return pre + a.map(act).join("+");
-    }
-    return null;
+  /* button bit -> part (mode shift buttons) and short name (chords) */
+  const BITPART = { 0: "a", 1: "b", 2: "x", 3: "y", 19: "bumper_l", 9: "bumper_r", 17: "back_l4", 18: "back_l5", 7: "back_r4", 8: "back_r5", 6: "menu", 14: "view", 4: "qam",
+    13: "dpad_up", 10: "dpad_down", 12: "dpad_left", 11: "dpad_right", 27: "trigger_l", 23: "trigger_r", 15: "stick_l", 5: "stick_r", 26: "pad_l", 22: "pad_r" };
+  const BITNAME = { 0: "A", 1: "B", 2: "X", 3: "Y", 19: "LB", 9: "RB", 27: "LT", 23: "RT", 17: "L4", 18: "L5", 7: "R4", 8: "R5", 6: "Menu", 14: "View", 4: "QAM", 16: "Steam",
+    13: "↑", 10: "↓", 12: "←", 11: "→", 15: "L3", 5: "R3", 26: "L pad", 22: "R pad", 24: "LS touch", 20: "RS touch", 25: "L pad touch", 21: "R pad touch", 29: "L grip", 28: "R grip" };
+  const GRPNAME = ["Face", "D-pad", "LS", "RS", "L pad", "R pad", "LT", "RT"];
+  const M_HOLD = 1, M_DOUBLE = 2, M_TOGGLE = 4, M_START = 8, M_RELEASE = 16, M_TURBO = 32, M_CYCLE = 64;
+  const act = a => { let t = window.SCA ? SCA.short(a) : "0x" + a.toString(16); return t.replace(/^Pad /, "").replace(/^Xbox /, "XB "); };
+  /* one group's actions: [icons, text] (a layer / an action set gets its icon and the profile number) */
+  function grp(b, o, g) {
+    const a = [0, 1, 2, 3].map(i => b[o + 1 + g * 4 + i]).filter(x => x); if (!a.length) return null;
+    const ic = [], t = a.map(x => { if (x >= 0xC4 && x < 0xC8) { ic.push("layer"); return "P" + (x - 0xC3); } if (x >= 0xC0 && x < 0xC4) { ic.push("set"); return "P" + (x - 0xBF); } return act(x); }).join("+");
+    return [ic, t];
   }
+  /* what source s does now, as rows: the press (with its own kind: toggle, turbo, start, cycle,
+   * chord), then smaller the long press and the double press / release. Each row: icons over text. */
+  function rowsFor(s, sc) {
+    const r = binding(s); if (!r) return null; const [b, o] = r, m = b[o], chord = b[o + 13] >> 2;
+    const rows = [], cyc = m & M_CYCLE ? ["cycle"] : [];
+    const kind = [...(m & M_TOGGLE ? ["toggle"] : []), ...(m & M_TURBO ? ["turbo"] : []), ...(m & M_START ? ["start"] : []), ...cyc];
+    const ch = chord ? ["chord", "+" + (BITNAME[chord - 1] || "?")] : [];
+    const g0 = grp(b, o, 0), g1 = m & (M_HOLD | M_CYCLE) || !g0 ? grp(b, o, 1) : null, g2 = m & (M_DOUBLE | M_RELEASE | M_CYCLE) ? grp(b, o, 2) : null;
+    if (g0) rows.push({ ic: [...kind, ...g0[0], ...ch], t: g0[1], s: sc });
+    if (g1) rows.push({ ic: [...(cyc.length ? cyc : ["hold"]), ...g1[0], ...(g0 ? [] : ch)], t: g1[1], s: rows.length ? sc * .72 : sc });
+    if (g2) rows.push({ ic: [...(cyc.length ? cyc : m & M_RELEASE ? ["release"] : ["double"]), ...g2[0]], t: g2[1], s: rows.length ? sc * .72 : sc });
+    return rows.length ? rows : null;
+  }
+  const withIcon = (rows, ic) => rows && rows.map((r, k) => k ? r : { ...r, ic: [ic, ...r.ic] });
+  const txt = (t, sc = 1) => [{ ic: [], t, s: sc }];
   function compute() {
     const out = {}, on = remapOn === 1 && loaded && ok(prof[state.prof]), p = prof[state.prof], block = on && (p[17] & 1);
-    const steam = n => block ? "" : n;
-    for (const [part, [s, n]] of Object.entries(BTN)) out[part] = on ? (actText(s) ?? steam(n)) : n;
+    const steam = n => block ? "" : n, put = (part, rows, dx = 0, dy = 0) => { if (rows && rows.length) (out[part] = out[part] || []).push({ rows, dx, dy }); };
+    /* mode shift buttons: the shift icon and the groups they shift, over their own binding */
+    const shiftOf = {};
+    if (on) for (let g = 0; g < 8; g++) { const v = p[SH + g * 20], part = v === 31 ? "trigger_l" : v === 32 ? "trigger_r" : v ? BITPART[v - 1] : null; if (part) (shiftOf[part] = shiftOf[part] || []).push(GRPNAME[g]); }
+    const shRow = part => shiftOf[part] ? [{ ic: ["shift"], t: shiftOf[part].join(" "), s: .55 }] : [];
+    for (const [part, [s, n]] of Object.entries(BTN)) put(part, on ? [...shRow(part), ...(rowsFor(s, 1) || txt(steam(n)))] : txt(n));
     for (const [part, s1, s2, n] of [["trigger_l", 58, 27, "LT"], ["trigger_r", 59, 23, "RT"]]) {
-      if (!on) { out[part] = n; continue; }
-      const soft = actText(s1), full = actText(s2);
-      out[part] = soft && full && soft !== full ? soft + " · " + full : full || soft || steam(n);
+      if (!on) { put(part, txt(n)); continue; }
+      const soft = withIcon(rowsFor(s1, .85), "soft"), full = withIcon(rowsFor(s2, .85), "full");
+      put(part, [...shRow(part), ...(soft || full ? [...(soft || []), ...(full || [])] : txt(steam(n)))]);
     }
     for (const [part, i, clk, n, d0] of ANA) {
-      if (!on) { out[part] = n; continue; }
-      const [ab, ao] = analog(i), m = ab[ao], pad = i >= 2, c = actText(clk);
+      if (!on) { put(part, txt(n)); continue; }
+      const [ab, ao] = analog(i), m = ab[ao], pad = i >= 2, c = rowsFor(clk, .55), lft = i % 2 === 0;
       /* outer ring (or inside the radius: "inner ring"), in every mode but a pad left to Steam */
-      const ringOn = !(pad && m === 0) && (ab[ao + 12] | (ab[ao + 13] << 8)) > 0 && m !== 11, ring = ringOn ? actText(60 + i) : null, inner = !!(ab[ao + 1] & 2);
-      /* D-pad 4 / 8-way: each direction where it is (8-way diagonals press two of them); other
-       * modes: the mode's name. The click in the very centre, smaller; the ring around it. */
-      const L = [];
-      if (m === 1 || m === 2) for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) { const t = actText(d0 + j); if (t) L.push({ t, dx, dy, s: .8 }); }
-      else {
-        const t = m === 0 ? (pad ? steam(n) : n) : m === 11 ? actText(pad ? 64 + i - 2 : 60 + i) || "Button" : (pad ? PAD_MODE : STICK_MODE)[m] || "";
-        if (!c && !ring) { out[part] = t; continue; }
-        if (t) L.push({ t, dx: 0, dy: c ? .38 : 0, s: 1 });
+      const ringOn = !(pad && m === 0) && (ab[ao + 12] | (ab[ao + 13] << 8)) > 0 && m !== 11, inner = !!(ab[ao + 1] & 2);
+      if (m === 1 || m === 2) {
+        /* D-pad 4 / 8-way: each direction where it is; 8-way: diagonal arrows between them */
+        for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) put(part, rowsFor(d0 + j, .8), dx, dy);
+        if (m === 2) for (const a of [45, 135, 225, 315]) put(part, [{ ic: [{ n: "diag", rot: a }], t: "", s: .5 }], Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62);
+      } else if (m === 10) {
+        /* radial menu: each slice at its angle (0 = up, clockwise) with an arrow that way */
+        let list, n;
+        if (pad) { n = Math.max(2, Math.min(10, ab[ao + 6] | (ab[ao + 7] << 8) || 8)); list = (i === 2 ? [38, 47, 41, 49, 39, 48, 40, 46, 64, 54] : [42, 51, 45, 53, 43, 52, 44, 50, 65, 56]).slice(0, n); }
+        else { const sh = (state.shift >> (2 + i)) & 1 && ab === p && ao !== AN + i * 18, d = i === 0 ? 70 : 74, L8 = [d0, d, d0 + 3, d + 1, d0 + 1, d + 2, d0 + 2, d + 3];
+          n = Math.max(2, Math.min(8, ab[ANX + 12 * (sh ? 4 + 2 + i : i) + 6] || 8)); list = n === 4 ? [L8[0], L8[2], L8[4], L8[6]] : L8.slice(0, n); }
+        list.forEach((src, k) => { const a = k * 360 / n, r = rowsFor(src, .65); if (r) put(part, withIcon(r, { n: "diag", rot: a }), Math.sin(a * Math.PI / 180) * .66, Math.cos(a * Math.PI / 180) * .66); });
+      } else {
+        const t = m === 0 ? (pad ? steam(n) : n) : m === 11 ? null : (pad ? PAD_MODE : STICK_MODE)[m] || "";
+        const rows = m === 11 ? rowsFor(pad ? 64 + i - 2 : 60 + i, 1) || txt("Button") : t ? txt(t) : null;
+        put(part, rows, 0, c ? .38 : 0);
       }
-      if (c) L.push({ t: c, dx: 0, dy: 0, s: .55 });
-      if (ring) L.push({ ring: inner ? "in" : "out", t: ring });
-      out[part] = L;
+      /* the click in the very centre, smaller; touch outside, top corner; the ring around it */
+      put(part, c, 0, 0);
+      put(part, withIcon(rowsFor(pad ? (i === 2 ? 25 : 21) : (i === 0 ? 24 : 20), .55), "touch"), lft ? -1.25 : 1.25, pad ? 1.0 : 1.1);
+      if (ringOn) { const r = rowsFor(60 + i, .6); if (r) (out[part] = out[part] || []).push({ ring: inner ? "in" : "out", rows: r }); }
+      if (shiftOf[part]) put(part, shRow(part), 0, pad ? 1.3 : 1.55);
     }
+    /* gyro tilt: around the whole controller, forward at the top */
+    if (on) for (const [s, side, rot] of [[66, "f", 0], [67, "b", 180], [68, "l", 270], [69, "r", 90]]) { const r = withIcon(rowsFor(s, .7), { n: "tilt", rot }); if (r) (out["__tilt_" + side] = []).push({ rows: r, dx: 0, dy: 0 }); }
     return out;
   }
   function update() { const n = compute(), k = JSON.stringify(n); if (k !== sig) { sig = k; labels = n; ovDirty = true; } }
@@ -759,60 +794,115 @@ const BL = (() => {
 })();
 const bindCv = document.createElement("canvas"); bindCv.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"; view.appendChild(bindCv);
 const _bb = new THREE.Box3(), _bc = new THREE.Vector3(), _bn = new THREE.Vector3();
+/* the modifier icons (white lines, blue parts) */
+const ICON = {}; for (const n of ["hold", "double", "release", "toggle", "turbo", "start", "cycle", "chord", "shift", "layer", "set", "touch", "diag", "tilt", "soft", "full"]) { const im = new Image(); im.onload = () => { ovDirty = true; }; im.src = "icons/" + n + ".png"; ICON[n] = im; }
+const FONT = px => `700 ${px}px system-ui,Segoe UI,Roboto,sans-serif`;
+/* a block of rows: each row's icons (small, over it), then its text. layBlock measures it, paintBlock
+ * draws it centred on (x, y); align -1 / 1: (x, y) is its right / left edge */
+function layBlock(c, rows, fs, maxW) {
+  const lay = rows.map(r => { let px = fs * r.s; c.font = FONT(px); let tw = r.t ? c.measureText(r.t).width : 0;
+    if (maxW && tw > maxW) { px *= Math.max(0.55, maxW / tw); c.font = FONT(px); tw = c.measureText(r.t).width; }
+    const ih = r.ic.length ? Math.max(11, fs * r.s * 1.05) : 0; /* the icons keep their size when a long name shrinks */
+    const iw = r.ic.reduce((w, k) => w + (typeof k === "string" && !ICON[k] ? (c.font = FONT(ih * 0.9), c.measureText(k).width) : ih * 1.05) + ih * 0.15, 0) - (r.ic.length ? ih * 0.15 : 0);
+    return { r, px, tw, ih, iw, h: ih + (r.t ? px * 1.08 : 0) }; });
+  return { lay, h: lay.reduce((h, l) => h + l.h, 0), w: Math.max(0, ...lay.map(l => Math.max(l.tw, l.iw))) };
+}
+function paintBlock(c, B, x, y, col) {
+  let yy = y - B.h / 2;
+  c.shadowColor = "rgba(8,12,20,.95)";
+  for (const l of B.lay) {
+    if (l.ih) { let ix = x - l.iw / 2;
+      for (const k of l.r.ic) {
+        const name = typeof k === "string" ? k : k.n, im = ICON[name];
+        if (!im) { c.font = FONT(l.ih * 0.9); const w = c.measureText(k).width; c.textAlign = "left"; label(c, k, ix, yy + l.ih / 2, l.ih * 0.9, col); c.textAlign = "center"; ix += w + l.ih * 0.15; continue; }
+        const w = l.ih * 1.05; c.shadowBlur = l.ih * 0.35;
+        if (im.complete && im.naturalWidth) { const k2 = Math.min(w / im.naturalWidth, l.ih / im.naturalHeight), dw = im.naturalWidth * k2, dh = im.naturalHeight * k2;
+          c.save(); c.translate(ix + w / 2, yy + l.ih / 2); if (k.rot) c.rotate(k.rot * Math.PI / 180); c.drawImage(im, -dw / 2, -dh / 2, dw, dh); c.restore(); }
+        c.shadowBlur = 0; ix += w + l.ih * 0.15; }
+      yy += l.ih; }
+    if (l.r.t) { label(c, l.r.t, x, yy + l.px * 0.54, l.px, col); yy += l.px * 1.08; }
+  }
+}
+/* labels that would overlap are pushed apart (each at most ~1.5 lines from its place), so no
+ * description runs into another; the order of the pushes does not depend on the drawing order */
+function unclutter(list, lim) {
+  for (let it = 0; it < 40; it++) {
+    let moved = false;
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j], pad = 2;
+      const ox = (a.w + b.w) / 2 + pad - Math.abs(a.x - b.x), oy = (a.h + b.h) / 2 + pad - Math.abs(a.y - b.y);
+      if (ox <= 0 || oy <= 0) continue;
+      moved = true;
+      if (ox < oy) { const d = (a.x < b.x ? -1 : 1) * ox / 2; a.x += d; b.x -= d; } else { const d = (a.y < b.y ? -1 : 1) * oy / 2; a.y += d; b.y -= d; }
+    }
+    for (const a of list) { a.x = a.x0 + Math.max(-lim, Math.min(lim, a.x - a.x0)); a.y = a.y0 + Math.max(-lim, Math.min(lim, a.y - a.y0)); }
+    if (!moved) break;
+  }
+}
+/* the controller's size in its own space, for the gyro tilt labels around it */
+let mBox = null, mBoxGen = -1;
+function modelBox() {
+  if (mBoxGen === loadGen && mBox) return mBox;
+  const qq = model.quaternion.clone(); model.quaternion.identity(); model.updateMatrixWorld(true);
+  mBox = new THREE.Box3(); for (const o of model.children) mBox.expandByObject(o);
+  model.quaternion.copy(qq); model.updateMatrixWorld(true); mBoxGen = loadGen; return mBox;
+}
 function drawBinds() {
   const dpr = renderer.getPixelRatio(), W = view.clientWidth, H = view.clientHeight;
   if (bindCv.width !== Math.round(W * dpr) || bindCv.height !== Math.round(H * dpr)) { bindCv.width = Math.round(W * dpr); bindCv.height = Math.round(H * dpr); }
   const c = bindCv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   if (!ready || !$("#bindOn").checked || (!devs.length && !BL.forced)) return;
   const L = BL.labels, fs = Math.max(8, H * 0.032 * (+$("#bindSize").value / 100)), col = $("#bindCol").value;
-  c.font = `700 ${fs}px system-ui,Segoe UI,Roboto,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round";
+  c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round";
   const face = new THREE.Vector3(0, 1, 0).applyQuaternion(model.quaternion);
-  for (const [part, text] of Object.entries(L)) {
-    if (!text) continue; const p = parts.get(part); if (!p) continue;
+  const ex = new THREE.Vector3(1, 0, 0).applyQuaternion(model.quaternion), ey = new THREE.Vector3(0, 0, -1).applyQuaternion(model.quaternion);
+  const scr = w => { const v = w.clone().project(camera); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H, v.z]; };
+  const blocks = [], add = (rows, x, y, maxW, align = 0) => { const B = layBlock(c, rows, fs, maxW); if (!B.h) return; const cx = x + align * B.w / 2; blocks.push({ B, x: cx, y, x0: cx, y0: y, w: B.w, h: B.h }); };
+  for (const [part, items] of Object.entries(L)) {
+    if (part.startsWith("__tilt_")) {
+      const b = modelBox(), side = part.slice(7), cz = (b.min.z + b.max.z) / 2, cx = (b.min.x + b.max.x) / 2;
+      const loc = { f: [cx, b.max.y, b.min.z - 0.4], b: [cx, b.max.y, b.max.z + 0.6], l: [b.min.x - 1.4, b.max.y, cz], r: [b.max.x + 1.4, b.max.y, cz] }[side];
+      const [x, y, z] = scr(new THREE.Vector3(...loc).applyMatrix4(model.matrixWorld)); if (z > 1) continue;
+      for (const it of items) add(it.rows, x, y, fs * 4);
+      continue;
+    }
+    const p = parts.get(part); if (!p) continue;
     _bb.setFromObject(p.pivot); if (_bb.isEmpty()) continue; _bb.getCenter(_bc);
     /* face controls only while the face turns to the camera, back buttons while the back does (or popped out) */
     const back = part.startsWith("back_"), side = part.startsWith("bumper_") || part.startsWith("trigger_");
     if (!side) { _bn.copy(camera.position).sub(_bc); const f = face.dot(_bn); if (back ? (f > 0 && !$("#popBack").checked) : f < 0) continue; }
-    const v = _bc.clone().project(camera); if (v.z > 1) continue;
-    if (Array.isArray(text)) {
-      /* items placed on the stick / pad: dx right, dy up (towards the triggers), in its radius */
-      const R = part.startsWith("pad_") ? padHalf : 1.0, ex = new THREE.Vector3(1, 0, 0).applyQuaternion(model.quaternion), ey = new THREE.Vector3(0, 0, -1).applyQuaternion(model.quaternion);
-      const P = (dx, dy) => { const w = _bc.clone().addScaledVector(ex, dx * R).addScaledVector(ey, dy * R).project(camera); return [(w.x + 1) / 2 * W, (1 - w.y) / 2 * H]; };
-      for (const it of text) {
-        if (it.ring) {
-          /* the ring: a circle around the stick / pad, arrows at the top and bottom (out: away from the
-           * centre, in: towards it), its binding under the bottom arrow */
-          const rr = part.startsWith("pad_") ? 1.0 : 1.18, al = .42;
-          c.lineWidth = Math.max(2, fs * 0.11); c.strokeStyle = col; c.fillStyle = col; c.shadowColor = "rgba(8,12,20,.9)"; c.shadowBlur = fs * 0.15;
-          c.beginPath(); for (let k = 0; k <= 48; k++) { const t = k / 48 * 2 * Math.PI, [px, py] = P(Math.cos(t) * rr, Math.sin(t) * rr); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke();
-          for (const sg of [1, -1]) {
-            const [x0, y0] = P(0, sg * (it.ring === "out" ? rr : rr + al)), [x1, y1] = P(0, sg * (it.ring === "out" ? rr + al : rr));
-            const an = Math.atan2(y1 - y0, x1 - x0), hl = fs * 0.45;
-            c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
-            c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - hl * Math.cos(an - .5), y1 - hl * Math.sin(an - .5)); c.lineTo(x1 - hl * Math.cos(an + .5), y1 - hl * Math.sin(an + .5)); c.closePath(); c.fill();
-          }
-          c.shadowBlur = 0;
-          /* the binding on the ring, low, on the side towards the middle of the controller */
-          const lft = part.endsWith("_l"), ta = (lft ? -50 : -130) * Math.PI / 180, [tx, ty] = P(Math.cos(ta) * (rr + .12), Math.sin(ta) * (rr + .12));
-          c.textAlign = lft ? "left" : "right"; label(c, it.t, tx, ty, fs * .6, col); c.textAlign = "center";
-          continue;
-        }
-        const w = _bc.clone().addScaledVector(ex, it.dx * R).addScaledVector(ey, it.dy * R).project(camera);
-        let f2 = it.s; c.font = `700 ${fs * f2}px system-ui,Segoe UI,Roboto,sans-serif`; const tw = c.measureText(it.t).width, max = fs * (part.startsWith("pad_") ? 3.2 : 2.2); if (tw > max) f2 *= Math.max(0.55, max / tw);
-        label(c, it.t, (w.x + 1) / 2 * W, (1 - w.y) / 2 * H, fs * f2, col);
-      }
-      continue;
-    }
-    const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H, lines = text.split("\n");
+    if (_bc.clone().project(camera).z > 1) continue;
+    const pad = part.startsWith("pad_"), R = pad ? padHalf : 1.0, lft = part.endsWith("_l");
+    const P = (dx, dy) => scr(_bc.clone().addScaledVector(ex, dx * R).addScaledVector(ey, dy * R));
     /* the small buttons close together: long names shrink (down to 55 %) so they do not run into the next one */
-    const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part);
-    lines.forEach((t, i) => { const yy = y + (i - (lines.length - 1) / 2) * fs * 1.1; let f2 = i ? 0.75 : 1;
-      if (small) { c.font = `700 ${fs * f2}px system-ui,Segoe UI,Roboto,sans-serif`; const w = c.measureText(t).width, max = fs * 2.2; if (w > max) f2 *= Math.max(0.55, max / w); }
-      label(c, t, x, yy, fs * f2, col); });
+    const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part), maxW = small ? fs * 2.2 : pad ? fs * 3.2 : part.startsWith("stick_") ? fs * 2.2 : 0;
+    for (const it of items) {
+      if (it.ring) {
+        /* the ring: a circle around the stick / pad, arrows at the top and bottom (out: away from the
+         * centre, in: towards it), its binding on the ring, low, towards the middle of the controller */
+        const rr = pad ? 1.0 : 1.18, al = .42;
+        c.lineWidth = Math.max(2, fs * 0.11); c.strokeStyle = col; c.fillStyle = col; c.shadowColor = "rgba(8,12,20,.9)"; c.shadowBlur = fs * 0.15;
+        c.beginPath(); for (let k = 0; k <= 48; k++) { const t = k / 48 * 2 * Math.PI, [px, py] = P(Math.cos(t) * rr, Math.sin(t) * rr); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke();
+        for (const sg of [1, -1]) {
+          const [x0, y0] = P(0, sg * (it.ring === "out" ? rr : rr + al)), [x1, y1] = P(0, sg * (it.ring === "out" ? rr + al : rr));
+          const an = Math.atan2(y1 - y0, x1 - x0), hl = fs * 0.45;
+          c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+          c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - hl * Math.cos(an - .5), y1 - hl * Math.sin(an - .5)); c.lineTo(x1 - hl * Math.cos(an + .5), y1 - hl * Math.sin(an + .5)); c.closePath(); c.fill();
+        }
+        c.shadowBlur = 0;
+        const ta = (lft ? -50 : -130) * Math.PI / 180, [tx, ty] = P(Math.cos(ta) * (rr + .12), Math.sin(ta) * (rr + .12));
+        add(it.rows, tx, ty, 0, lft ? 1 : -1);
+        continue;
+      }
+      const [x, y] = P(it.dx, it.dy);
+      add(it.rows, x, y, it.dx || it.dy ? maxW * 0.8 : maxW);
+    }
   }
+  unclutter(blocks, fs * 1.5);
+  for (const b of blocks) paintBlock(c, b.B, b.x, b.y, col);
 }
 function label(c, t, x, y, px, col) {
-  c.font = `700 ${px}px system-ui,Segoe UI,Roboto,sans-serif`; c.lineWidth = Math.max(2, px * 0.22); c.strokeStyle = "rgba(8,12,20,.9)"; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y);
+  c.font = FONT(px); c.lineWidth = Math.max(2, px * 0.22); c.strokeStyle = "rgba(8,12,20,.9)"; c.shadowBlur = 0; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y);
 }
 if (location.hash === "#debug") window.__binds = BL;
 
