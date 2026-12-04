@@ -589,7 +589,7 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 4;
 		return true;
 	}
-	if(strcmp(path, "sc26re/gm_state") == 0 && capacity >= 22)
+	if(strcmp(path, "sc26re/gm_state") == 0 && capacity >= 23)
 	{
 		struct gyro_mouse_status st;
 
@@ -601,7 +601,8 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		sys_put_le32(st.sent_abs_x, &buf[10]);
 		sys_put_le32(st.sent_abs_y, &buf[14]);
 		sys_put_le32(st.sent_reports, &buf[18]);
-		*len = 22;
+		buf[22] = st.engaged ? 1U : 0U; /* v51.16: the overlay's ratchet */
+		*len = 23;
 		return true;
 	}
 	if(strcmp(path, "sc26re/imu_stats") == 0 && capacity >= 20)

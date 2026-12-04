@@ -194,6 +194,7 @@ void gyro_mouse_status(struct gyro_mouse_status *st)
 	st->sent_abs_x = (uint32_t)atomic_get(&sent_abs_x);
 	st->sent_abs_y = (uint32_t)atomic_get(&sent_abs_y);
 	st->sent_reports = (uint32_t)atomic_get(&sent_reports);
+	st->engaged = gyro_mouse_active() && engaged;
 	k_mutex_unlock(&lock);
 }
 

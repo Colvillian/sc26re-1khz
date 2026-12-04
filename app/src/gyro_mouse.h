@@ -11,6 +11,7 @@ struct gyro_mouse_status
 	int32_t cal_counts;
 	int32_t counts_per_360;
 	uint32_t sent_abs_x, sent_abs_y, sent_reports;
+	bool engaged; /* moving the mouse / stick right now (on, activated, not ratcheted) */
 };
 
 void gyro_mouse_note_sent(int8_t dx, int8_t dy);
