@@ -101,10 +101,15 @@ function qslerp(a, b, t) {
 /* back to the default position at rest: the last time the controller turned (gyro over ~5 deg/s),
  * and how far the turn back has gone (0..1). The turn back is a gradual recenter: once done, the
  * reference follows the controller while it rests, so drift cannot move the model either. */
-let moveT = performance.now(), homeK = 0, homeT = 0;
+let moveT = performance.now(), homeK = 0, homeT = 0, qA = null;
 function moved(gx, gy, gz) { if (gx * gx + gy * gy + gz * gz > 25) moveT = performance.now(); }
 function homeStep(now) {
   const dt = Math.min(0.1, Math.max(0, (now - (homeT || now)) / 1000)); homeT = now;
+  /* a slow turn is movement too (the pad report's gyro has a dead zone, and a slow turn stays
+   * under any rate limit): the controller turned more than ~0.6 deg since the last mark */
+  if (!qA) qA = q.slice();
+  const dq = Math.abs(qA[0] * q[0] + qA[1] * q[1] + qA[2] * q[2] + qA[3] * q[3]);
+  if (2 * Math.acos(Math.min(1, dq)) > 0.6 * Math.PI / 180) { moveT = now; qA = q.slice(); }
   if (!$("#autoHome").checked || !devs.length) { homeK = 0; return qRef; }
   if (now - moveT >= +$("#homeWait").value) {
     const T = +$("#homeTime").value / 1000;
