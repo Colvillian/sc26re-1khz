@@ -253,7 +253,23 @@ static bool latest_sflp_bias_valid;
 K_MUTEX_DEFINE(imu_io_lock);
 K_MUTEX_DEFINE(imu_settings_mutex);
 
+/* stock IMU mode (Live setting imu_stock, latched at power-on): the sensor as the stock
+ * firmware runs it, for adapters such as the Brook Wingman: gyro and accel at 250 Hz
+ * through the FIFO, sensor fusion (quaternion, drift estimate) at 240 Hz, no direct
+ * 1 kHz reads, none of this firmware's gyro filters, bands, range or auto calibration */
+static bool imu_stock;
+
+bool imu_stock_mode(void)
+{
+	return imu_stock;
+}
+
 #if IMU_HAS_DEVICE
+/* Zephyr LSM6DSV16X driver (patches 0004, 0012) */
+int lsm6dsv16x_gyro_set_odr_raw(const struct device *dev, uint8_t odr);
+int lsm6dsv16x_accel_set_odr_raw(const struct device *dev, uint8_t odr);
+int lsm6dsv16x_stream_profile_set(const struct device *dev, int8_t xl_batch, int8_t gy_batch,
+                                  int8_t sflp_odr, int16_t fifo_wtm);
 SENSOR_DT_STREAM_IODEV(imu_stream_iodev, DT_ALIAS(accel0),
                        { SENSOR_TRIG_FIFO_WATERMARK, SENSOR_STREAM_DATA_INCLUDE });
 RTIO_DEFINE_WITH_MEMPOOL(imu_stream_rtio, 1, IMU_STREAM_CQE_COUNT, IMU_STREAM_BUFFER_COUNT,
@@ -998,14 +1014,40 @@ int imu_init(void)
 			LOG_INF("IMU I2C bus forced to %d kHz", CONFIG_IBEX_IMU_I2C_FREQ_KHZ);
 		}
 #endif
+		imu_stock = sc26re_cfg_get(SC26RE_CFG_IMU_STOCK) == 1;
+		if(imu_stock)
+		{
+			/* the stock set-up (devicetree of the stock firmware): gyro and accel at
+			 * 250 Hz, batched into the FIFO at 240 Hz with the sensor fusion words,
+			 * fusion at 240 Hz, watermark 3; gyro range 2000 dps and its calibration */
+			(void)lsm6dsv16x_stream_profile_set(imu_dev, LSM6DSVXXX_DT_XL_BATCHED_AT_240Hz,
+			                                    LSM6DSVXXX_DT_GY_BATCHED_AT_240Hz,
+			                                    LSM6DSVXXX_DT_SFLP_ODR_AT_240Hz, 3);
+			k_mutex_lock(&imu_io_lock, K_FOREVER);
+			(void)lsm6dsv16x_accel_set_odr_raw(imu_dev, LSM6DSVXXX_DT_ODR_HA01_AT_250Hz);
+			(void)lsm6dsv16x_gyro_set_odr_raw(imu_dev, LSM6DSVXXX_DT_ODR_HA01_AT_250Hz);
+			atomic_set(&gyro_slot, imu_bias_slot_for_fsr(2000));
+			if(imu_bias_slots_select(&gyro_slots, (unsigned int)atomic_get(&gyro_slot), gyro_bias))
+			{
+				memcpy(gyro_bias_candidate, gyro_bias, sizeof(gyro_bias_candidate));
+				memcpy(staged_gyro_bias, gyro_bias, sizeof(staged_gyro_bias));
+			}
+			k_mutex_unlock(&imu_io_lock);
+			(void)program_gyro_bias();
+			LOG_INF("stock IMU mode");
+		}
 		k_thread_create(&imu_stream_thread, imu_stream_stack,
 		                K_THREAD_STACK_SIZEOF(imu_stream_stack), imu_stream_thread_main, NULL, NULL,
 		                NULL, K_PRIO_PREEMPT(IMU_STREAM_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
 		(void)k_thread_name_set(&imu_stream_thread, "imu_stream");
-		k_thread_create(&imu_fast_thread, imu_fast_stack, K_THREAD_STACK_SIZEOF(imu_fast_stack),
-		                imu_fast_thread_main, NULL, NULL, NULL,
-		                K_PRIO_PREEMPT(IMU_FAST_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
-		(void)k_thread_name_set(&imu_fast_thread, "imu_fast");
+		if(!imu_stock)
+		{
+			/* the direct 1 kHz path (not in stock IMU mode) */
+			k_thread_create(&imu_fast_thread, imu_fast_stack, K_THREAD_STACK_SIZEOF(imu_fast_stack),
+			                imu_fast_thread_main, NULL, NULL, NULL,
+			                K_PRIO_PREEMPT(IMU_FAST_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
+			(void)k_thread_name_set(&imu_fast_thread, "imu_fast");
+		}
 	}
 #else
 	LOG_WRN("no accel0 device-tree alias, reports will contain zeroes");
@@ -1295,8 +1337,8 @@ static void process_gyro(const float gyro[3], struct controller_report *report)
 	apply_orientation_i16(oriented);
 	{
 		/* report meter overrides: dead zone (auto = Steam's) and low-pass strength */
-		int16_t cfg_dz = sc26re_cfg_get(SC26RE_CFG_GYRO_DEADZONE);
-		int16_t cfg_lp = sc26re_cfg_get(SC26RE_CFG_GYRO_FILTER);
+		int16_t cfg_dz = imu_stock ? SC26RE_CFG_AUTO : sc26re_cfg_get(SC26RE_CFG_GYRO_DEADZONE);
+		int16_t cfg_lp = imu_stock ? 0 : sc26re_cfg_get(SC26RE_CFG_GYRO_FILTER);
 		int32_t dz = cfg_dz == SC26RE_CFG_AUTO ? gyro_dz_threshold : cfg_dz;
 		static int32_t gyro_lp_q8[3];
 		static bool gyro_lp_primed;
@@ -1330,7 +1372,7 @@ static void process_gyro(const float gyro[3], struct controller_report *report)
 				int32_t lo = sc26re_cfg_get(SC26RE_CFG_GYRO_BAND_X_LO + 2 * i);
 				int32_t hi = sc26re_cfg_get(SC26RE_CFG_GYRO_BAND_X_HI + 2 * i);
 
-				if(lo != 0 || hi != 0)
+				if(!imu_stock && (lo != 0 || hi != 0))
 				{
 					lo = (lo * 16384) / 100000;
 					hi = (hi * 16384) / 100000;

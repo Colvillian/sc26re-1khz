@@ -128,6 +128,7 @@ static const struct cfg_desc descs[SC26RE_CFG_COUNT] = {
 	[SC26RE_CFG_REMAP_BOOT] = { "remap_boot", 0, 0, 1, NO_REGISTRY, 1 },
 	[SC26RE_CFG_BT_SLOT] = { "bt_slot", 0, 0, 1, NO_REGISTRY, 1 },
 	[SC26RE_CFG_TP_RATE] = { "tp_rate", CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS, 1, 4, NO_REGISTRY, 1 },
+	[SC26RE_CFG_IMU_STOCK] = { "imu_stock", 0, 0, 1, NO_REGISTRY, 1 },
 };
 
 static int16_t values[SC26RE_CFG_COUNT];

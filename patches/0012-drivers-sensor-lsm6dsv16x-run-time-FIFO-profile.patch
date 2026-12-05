@@ -1,0 +1,108 @@
+From 16f31be5239531d2bbe06f5d726ab65c683c0c81 Mon Sep 17 00:00:00 2001
+From: t <t@t>
+Date: Sat, 5 Dec 2026 01:18:38 +0100
+Subject: [PATCH] drivers: sensor: lsm6dsv16x run-time FIFO profile
+
+Batch rates, SFLP rate and watermark settable at run time, applied at the
+next stream start (-1 keeps the devicetree value).
+---
+ drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.c     |  4 +++
+ drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.h     |  5 ++++
+ .../st/lsm6dsv16x/lsm6dsv16x_rtio_stream.c    | 27 +++++++++++++++----
+ 3 files changed, 31 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.c b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.c
+index f63748f1..481477b7 100644
+--- a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.c
++++ b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.c
+@@ -1626,6 +1626,10 @@ static int lsm6dsv16x_init(const struct device *dev)
+ 	data->dev = dev;
+ 
+ #ifdef CONFIG_LSM6DSV16X_STREAM
++	data->profile_xl_batch = -1;
++	data->profile_gy_batch = -1;
++	data->profile_sflp_odr = -1;
++	data->profile_fifo_wtm = -1;
+ 	lsm6dsv16x_stream_init(dev);
+ #endif
+ 	if (lsm6dsv16x_init_chip(dev) < 0) {
+diff --git a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.h b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.h
+index 5af3fe72..4f33d82a 100644
+--- a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.h
++++ b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x.h
+@@ -189,6 +189,11 @@ struct lsm6dsv16x_data {
+ 	int32_t gbias_y_udps;
+ 	int32_t gbias_z_udps;
+ 	atomic_t fifo_config_dirty;
++	/* run-time FIFO profile (lsm6dsv16x_stream_profile_set), -1 = devicetree value */
++	int8_t profile_xl_batch;
++	int8_t profile_gy_batch;
++	int8_t profile_sflp_odr;
++	int16_t profile_fifo_wtm;
+ #endif
+ 
+ #ifdef CONFIG_LSM6DSV16X_TRIGGER
+diff --git a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x_rtio_stream.c b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x_rtio_stream.c
+index 8b348b5a..65348432 100644
+--- a/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x_rtio_stream.c
++++ b/drivers/sensor/st/lsm6dsv16x/lsm6dsv16x_rtio_stream.c
+@@ -123,6 +123,19 @@ int lsm6dsv16x_gbias_get_config(const struct device *dev, enum sensor_channel ch
+ 	return 0;
+ }
+ 
++int lsm6dsv16x_stream_profile_set(const struct device *dev, int8_t xl_batch, int8_t gy_batch,
++				   int8_t sflp_odr, int16_t fifo_wtm)
++{
++	struct lsm6dsv16x_data *lsm6dsv16x = dev->data;
++
++	/* takes effect at the next stream (re)start */
++	lsm6dsv16x->profile_xl_batch = xl_batch;
++	lsm6dsv16x->profile_gy_batch = gy_batch;
++	lsm6dsv16x->profile_sflp_odr = sflp_odr;
++	lsm6dsv16x->profile_fifo_wtm = fifo_wtm;
++	return 0;
++}
++
+ static void lsm6dsv16x_config_fifo(const struct device *dev, struct trigger_config trig_cfg)
+ {
+ 	struct lsm6dsv16x_data *lsm6dsv16x = dev->data;
+@@ -149,12 +162,15 @@ static void lsm6dsv16x_config_fifo(const struct device *dev, struct trigger_conf
+ 		pin_int.fifo_th = (trig_cfg.int_fifo_th) ? PROPERTY_ENABLE : PROPERTY_DISABLE;
+ 		pin_int.fifo_full = (trig_cfg.int_fifo_full) ? PROPERTY_ENABLE : PROPERTY_DISABLE;
+ 
+-		xl_batch = config->accel_batch;
+-		gy_batch = config->gyro_batch;
++		xl_batch = lsm6dsv16x->profile_xl_batch >= 0 ? lsm6dsv16x->profile_xl_batch
++							       : config->accel_batch;
++		gy_batch = lsm6dsv16x->profile_gy_batch >= 0 ? lsm6dsv16x->profile_gy_batch
++							       : config->gyro_batch;
+ 		temp_batch = config->temp_batch;
+ 
+ 		fifo_mode = LSM6DSV16X_STREAM_MODE;
+-		fifo_wtm = config->fifo_wtm;
++		fifo_wtm = lsm6dsv16x->profile_fifo_wtm >= 0 ? lsm6dsv16x->profile_fifo_wtm
++							       : config->fifo_wtm;
+ 		timestamp_batch = IS_ENABLED(CONFIG_LSM6DSV16X_STREAM_FIFO_TIMESTAMP) ?
+ 				  LSM6DSV16X_TMSTMP_DEC_1 : LSM6DSV16X_TMSTMP_NOT_BATCHED;
+ 
+@@ -170,14 +186,15 @@ static void lsm6dsv16x_config_fifo(const struct device *dev, struct trigger_conf
+ 			sflp_fifo.gbias = 1;
+ 		}
+ 
+-		sflp_odr = config->sflp_odr;
++		sflp_odr = lsm6dsv16x->profile_sflp_odr >= 0 ? lsm6dsv16x->profile_sflp_odr
++							      : config->sflp_odr;
+ 	}
+ 
+ 	/*
+ 	 * Set FIFO watermark (number of unread sensor data TAG + 6 bytes
+ 	 * stored in FIFO) to FIFO_WATERMARK samples
+ 	 */
+-	lsm6dsv16x_fifo_watermark_set(ctx, config->fifo_wtm);
++	lsm6dsv16x_fifo_watermark_set(ctx, fifo_wtm ? fifo_wtm : config->fifo_wtm);
+ 
+ 	/* Turn on/off FIFO */
+ 	lsm6dsv16x_fifo_mode_set(ctx, fifo_mode);
+-- 
+2.43.0
+

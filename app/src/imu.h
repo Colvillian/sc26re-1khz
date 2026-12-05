@@ -18,6 +18,8 @@ int imu_reset_gyro_calibration(void);
 int imu_calibrate_gyro_auto(void);
 /* the IMU is streaming (a host or a calibration switched it on) */
 bool imu_streaming(void);
+/* stock IMU mode (Live setting imu_stock, latched at power-on) */
+bool imu_stock_mode(void);
 /* 0 idle, 1 measuring, 2 saved, 3 moved (kept old), 4 save failed */
 uint8_t imu_gyro_cal_state(void);
 /* the running measurement is the automatic one (does not pause the gyro mouse) */

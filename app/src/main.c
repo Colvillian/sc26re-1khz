@@ -488,7 +488,7 @@ static void gyro_auto_poll(const struct controller_report *r, bool full_cal_busy
 	static int64_t still_since;
 	static bool armed = true;
 	static bool running;
-	int16_t secs = sc26re_cfg_get(SC26RE_CFG_GYRO_AUTO_CAL);
+	int16_t secs = imu_stock_mode() ? 0 : sc26re_cfg_get(SC26RE_CFG_GYRO_AUTO_CAL);
 	int64_t now = k_uptime_get();
 
 	/* put down: no buttons or touches, sticks centred, triggers released */
@@ -938,7 +938,8 @@ int main(void)
 			 * more: 223 reports/s at 250, 411 at 500 (firmware test, v51 test 60).
 			 */
 			static uint32_t next_due_us;
-			int16_t rate = sc26re_cfg_get(SC26RE_CFG_REPORT_RATE);
+			/* stock IMU mode: 250 reports/s, as the IMU delivers */
+			int16_t rate = imu_stock_mode() ? 250 : sc26re_cfg_get(SC26RE_CFG_REPORT_RATE);
 			uint32_t now_us = (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 
 			if(rate > 0 && rate < 1000)
