@@ -34,7 +34,8 @@
 #include "puck_interface.h"
 #include "battery.h"
 #include <stdlib.h>
-#ifdef CONFIG_SC26RE_DIAG
+#include <ctype.h>
+#ifdef CONFIG_SC26RE_DIAG_STACKS
 /* sc26re/stacks/<n>: the n-th thread of k_thread_foreach */
 struct stk_q
 {
@@ -511,10 +512,32 @@ static bool ibex_setting_path_id(const char *path, uint8_t *id)
 static bool nvs_offset_path(const char *path, off_t *offset)
 {
 #if FIXED_PARTITION_EXISTS(storage_partition)
-	unsigned int parsed;
-	char tail;
+	/* "nvs/<hex>" (as sscanf "nvs/%x" with nothing after it; sscanf pulled ~2.3 KB of scanf into
+	 * the firmware for this one line) */
+	unsigned int parsed = 0;
+	const char *h = path + 4;
+	int digits = 0;
 
-	if(sscanf(path, "nvs/%x%c", &parsed, &tail) != 1)
+	if(strncmp(path, "nvs/", 4) != 0)
+	{
+		return false;
+	}
+	if(h[0] == '0' && (h[1] == 'x' || h[1] == 'X') && isxdigit((unsigned char)h[2]))
+	{
+		h += 2;
+	}
+	for(; *h != '\0'; ++h, ++digits)
+	{
+		int v = *h >= '0' && *h <= '9' ? *h - '0' : *h >= 'a' && *h <= 'f' ? *h - 'a' + 10
+		        : *h >= 'A' && *h <= 'F' ? *h - 'A' + 10 : -1;
+
+		if(v < 0 || digits >= 8)
+		{
+			return false;
+		}
+		parsed = parsed << 4 | (unsigned int)v;
+	}
+	if(digits == 0)
 	{
 		return false;
 	}
@@ -690,8 +713,7 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 30;
 		return true;
 	}
-#ifdef CONFIG_SC26RE_DIAG
-	/* counters for our own tests: test builds only, never in a release */
+#ifdef CONFIG_SC26RE_DIAG_STACKS
 	if(strncmp(path, "sc26re/stacks/", 14) == 0 && capacity >= 12)
 	{
 		/* thread n's stack: start, size, bytes never used (CONFIG_INIT_STACKS); empty past the last */
@@ -711,6 +733,9 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 12;
 		return true;
 	}
+#endif
+#ifdef CONFIG_SC26RE_DIAG
+	/* counters for our own tests: test builds only, never in a release */
 	if(strcmp(path, "sc26re/bledbg") == 0 && capacity >= 32)
 	{
 		/* Bluetooth pairing: chord seen at start, window open, identity, last failure reason,

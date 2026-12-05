@@ -149,14 +149,24 @@ config IBEX_HWTEST
 config SC26RE_DIAG
 	bool "Diagnostic counters for testing (test builds only, off for releases)"
 	default y if IBEX_HWTEST
-	select INIT_STACKS
-	select THREAD_STACK_INFO
-	select THREAD_MONITOR
 	help
 	  Settings paths with counters used while testing (Bluetooth and Puck
 	  link details, USB feature traffic, haptics, IMU mode, boot trace).
 	  Releases leave them out.
 
+
+config SC26RE_DIAG_STACKS
+	bool "Thread stack use in sc26re/stacks/<n> (stack measuring builds only)"
+	default n
+	depends on SC26RE_DIAG
+	select INIT_STACKS
+	select THREAD_STACK_INFO
+	select THREAD_MONITOR
+	help
+	  Each thread's stack start, size and the bytes it never used, for
+	  sizing the stacks (v51.18: measured, then the haptics stacks were
+	  cut). Costs flash and RAM, so only in a build made for measuring
+	  (it also needs CONFIG_LOG_BUFFER_SIZE=256 to fit).
 config IBEX_ANALOG_STAY_POWERED_ON_USB
 	bool "Keep the stick/trigger supply on between scans while on USB"
 	default y

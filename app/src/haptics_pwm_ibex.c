@@ -53,7 +53,9 @@ LOG_MODULE_DECLARE(haptics);
 #define IBEX_HAPTICS_I2S_HOLD_BLOCKS (150U / IBEX_HAPTICS_SECONDARY_BLOCK_MS)
 #define IBEX_HAPTICS_I2S_START_BLOCKS 3U
 
-#define IBEX_HAPTICS_THREAD_STACK_SIZE 2048
+/* measured (v51.18 stack test, remapper haptics, Steam's trackpad ticks, hwtest): at most
+ * 344 bytes used; 1024 keeps three times that */
+#define IBEX_HAPTICS_THREAD_STACK_SIZE 1024
 #define IBEX_HAPTICS_THREAD_PRIORITY 8
 #define IBEX_HAPTICS_DEFAULT_FREQUENCY_HZ 882U
 #define IBEX_HAPTICS_GAIN_DB_MIN (-24)
