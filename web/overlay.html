@@ -205,6 +205,24 @@ function pivotFor(name, box) {
   if (name.startsWith("trigger_")) return new THREE.Vector3(c.x, box.max.y, box.min.z);
   return c;
 }
+/* a trackpad's turn in the controller's face (the pads sit at a slant): the angle, in the model's x / z
+ * plane, of the smallest box around the pad's outline (radians, + = counter-clockwise seen from above) */
+function padAngle(pp) {
+  if (pp.ang !== undefined) return pp.ang;
+  const pts = [], v = new THREE.Vector3();
+  pp.pivot.updateWorldMatrix(true, true);
+  pp.pivot.traverse(o => { const g = o.isMesh && o.geometry && o.geometry.attributes.position; if (!g) return;
+    const step = Math.max(1, Math.floor(g.count / 4000));
+    for (let i = 0; i < g.count; i += step) { v.fromBufferAttribute(g, i).applyMatrix4(o.matrixWorld); model.worldToLocal(v); pts.push([v.x, v.z]); } });
+  if (pts.length < 8) return (pp.ang = 0);
+  let best = 0, bestA = Infinity;
+  for (let d = -30; d <= 30; d += 0.25) {
+    const a = d * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, z] of pts) { const u = x * c + z * s, w = -x * s + z * c; if (u < x0) x0 = u; if (u > x1) x1 = u; if (w < y0) y0 = w; if (w > y1) y1 = w; }
+    const A = (x1 - x0) * (y1 - y0); if (A < bestA) { bestA = A; best = a; }
+  }
+  return (pp.ang = best);
+}
 function addFinger(padPivot) {
   const mesh = padPivot.children[0], box = new THREE.Box3().setFromObject(mesh), c = box.getCenter(new THREE.Vector3()), ray = new THREE.Raycaster();
   const surface = (x, z) => { ray.set(new THREE.Vector3(x, box.max.y + 5, z), DOWN); return ray.intersectObject(mesh, false)[0]?.point; };
@@ -915,7 +933,9 @@ function drawBinds() {
     if (!side) { _bn.copy(camera.position).sub(_bc); const f = face.dot(_bn); if (back ? (f > 0 && !$("#popBack").checked) : f < 0) continue; }
     if (_bc.clone().project(camera).z > 1) continue;
     const pad = part.startsWith("pad_"), R = pad ? padHalf : 1.0, lft = part.endsWith("_l");
-    const P = (dx, dy) => scr(_bc.clone().addScaledVector(ex, dx * R).addScaledVector(ey, dy * R));
+    /* on a pad, positions turn with the pad (its slant on the controller) */
+    const ang = pad ? -padAngle(p) : 0, ca = Math.cos(ang), sa = Math.sin(ang);
+    const P = (dx, dy) => { const u = dx * ca - dy * sa, w = dx * sa + dy * ca; return scr(_bc.clone().addScaledVector(ex, u * R).addScaledVector(ey, w * R)); };
     /* the small buttons close together: long names shrink (down to 55 %) so they do not run into the next one */
     const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part), maxW = small ? fs * 2.2 : pad ? fs * 3.2 : part.startsWith("stick_") ? fs * 2.2 : 0;
     for (const it of items) {
