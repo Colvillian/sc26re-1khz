@@ -18,7 +18,7 @@ def run(seed):
             p = r.randrange(4); o = r.randrange(0, Profile.SIZE, 8) if r.random() < .3 else r.randrange(0, Profile.SIZE // 40) * 40
             n = r.randrange(1, 41)
             data = bytes(r.randrange(256) for _ in range(n))
-            if r.random() < .3: data = bytes([0xA7, 6]) + data[2:]
+            if r.random() < .3: data = bytes([0xA7, r.choice([6, 7, 8])]) + data[2:]
             n = len(data)
             rc = s.feature(0xEE, "sc26re/rmp/%d/%x" % (p, o), data)[0]
             if rc != 0: probs.append("stage rc %d" % rc)
@@ -28,8 +28,8 @@ def run(seed):
             p = r.randrange(4)
             s.feature(0xEF, "sc26re/rmp/%d" % p)
             if stage and stage[0] == p:
-                if stage[1][0] == 0xA7 and stage[1][1] in (6, 7):   # older profiles: the firmware upgrades them
-                    stage = (p, bytearray(v8_of(bytes(stage[1][:Profile.EXT if stage[1][1] == 6 else 3144]))))
+                if stage[1][0] == 0xA7 and stage[1][1] in (6, 7, 8):   # older profiles: the firmware upgrades them
+                    stage = (p, bytearray(v9_of(bytes(stage[1][:{6: Profile.EXT, 7: 3144, 8: 3232}[stage[1][1]]]))))
                 live[p] = bytes(stage[1]); stage = None
         elif op < .7:  # junk
             path = r.choice(PATHS)

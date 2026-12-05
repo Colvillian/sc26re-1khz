@@ -1,6 +1,6 @@
 /* Steam Input controller configurations (.vdf, "controller_mappings") <-> sc26re remapper profiles.
  * Used by remap.html; also loads in node (module.exports) for the tests in tools/sim/test_vdf.js.
- * Profile layout: struct remap_profile in app/src/remap.h (v8, 3232 bytes).
+ * Profile layout: struct remap_profile in app/src/remap.h (v9, 3600 bytes).
  *
  * What maps 1:1: keys, modifiers, mouse buttons / wheel, gamepad buttons, mode shifts, action
  * sets (profiles), hold layers, Full / Long / Double / Start / release / Soft press, toggle, turbo,
@@ -11,7 +11,9 @@
  * keys) and Steam's own commands (screenshots, overlay, on-screen keyboard) - they are listed. */
 (function (root) {
   "use strict";
-  const PROF_SIZE = 3232, BT = 2056, XBIND = 2800, ANX = 2968, GYX = 3112, TCURVE = 3128;
+  const PROF_SIZE = 3600, BT = 2056, XBIND = 2800, ANX = 2968, GYX = 3112, TCURVE = 3128;
+  /* v9: exclusive diagonals, settings [normal, shifted][D-pad, LS, RS, LP, RP] x4 (Steam has none: export leaves them out) */
+  const DIAG = 3552;
   /* v8: shifted clicks of the left / right stick and the left / right pad (sources 15, 5, 26, 22) and their timing */
   const SCLICK = 3144, SCLICK_BT = 3200, SCLICK_SRC = [15, 5, 26, 22];
   const AN_OFF = i => 256 + 18 * i, SH_OFF = g => 328 + 20 * g;
@@ -136,7 +138,7 @@
   /* ---------------- helpers on profile bytes ---------------- */
   function emptyProfile(name) {
     const b = new Uint8Array(PROF_SIZE), dv = new DataView(b.buffer);
-    b[0] = 0xA7; b[1] = 8;
+    b[0] = 0xA7; b[1] = 9;
     const nm = new TextEncoder().encode(String(name || "").slice(0, 13)); b.set(nm.slice(0, 13), 2);
     dv.setUint16(18, 5000, true); dv.setUint16(20, 5000, true);
     for (let j = 0; j < 2; j++) { dv.setInt16(22 + j * 8, -3333, true); dv.setInt16(24 + j * 8, 3333, true); dv.setInt16(26 + j * 8, 3333, true); dv.setInt16(28 + j * 8, -3333, true); }
@@ -795,6 +797,15 @@
         gsb.push([id, "gyro active"]);
       }
       if (b[GYX]) dropped.add("gyro tilt / mouse region (no Steam equivalent)");
+      { /* exclusive diagonals (v9): exported as plain 8-way, the diagonal bindings stay behind */
+        const DGN = ["D-pad", "left stick", "right stick", "left trackpad", "right trackpad"];
+        for (let L = 0; L < 2; L++) for (let k = 0; k < 5; k++) {
+          const g = k === 0 ? 1 : k + 1;
+          if (!(b[DIAG + 4 * (5 * L + k)] & 1) || (L && !b[SH_OFF(g)])) continue;
+          const eight = k === 0 ? !(L ? b[SH_OFF(1) + 1] : b[16]) : b[L ? SH_OFF(g) + 2 : AN_OFF(k - 1)] === 2;
+          if (eight) dropped.add(`exclusive diagonals of the ${DGN[k]}${L ? " (shifted)" : ""}: Steam has none, exported as 8-way without the diagonal bindings`);
+        }
+      }
       return N(["id", String(pid)], ["name", name], ["group_source_bindings", N(...gsb)]);
     };
     const actions = [], layersNode = [], loc = [];

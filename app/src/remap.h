@@ -9,7 +9,8 @@
 
 #define REMAP_PROFILES 4
 #define REMAP_MAGIC 0xA7
-#define REMAP_VERSION 8
+#define REMAP_VERSION 9
+#define REMAP_VERSION_V8 8 /* still loaded: extended with an empty v9 area (exclusive diagonals off) */
 #define REMAP_VERSION_V7 7 /* still loaded: its clicks are copied to the v8 shifted clicks */
 #define REMAP_VERSION_V6 6 /* still loaded: extended with an empty v7 area */
 
@@ -32,9 +33,10 @@ enum
 	REMAP_SRC_GYRO_UP = 66,     /* gyro tilt: up (forward), down, left, right (bindings in ext.xbind) */
 	REMAP_SRC_LS_DIAG = 70,     /* stick diagonals: up-right, down-right, down-left, up-left (radial menu / 8-way pad) */
 	REMAP_SRC_RS_DIAG = 74,
-	REMAP_SRC_COUNT = 78,
+	REMAP_SRC_DPAD_DIAG = 78,   /* physical D-pad exclusive diagonals: up-right, down-right, down-left, up-left (v9) */
+	REMAP_SRC_COUNT = 82,
 };
-#define REMAP_XBIND_COUNT (REMAP_SRC_COUNT - REMAP_BIND_COUNT)
+#define REMAP_XBIND_COUNT 12 /* sources 66..77 (gyro tilt, stick diagonals): remap_ext.xbind */
 
 /* binding modes (bits) */
 #define REMAP_MODE_HOLD 0x01   /* group 1 when held longer */
@@ -240,6 +242,32 @@ struct remap_v8
 	uint8_t reserved[8];
 } __packed;
 
+/* v9: exclusive diagonals. In 8-way (physical D-pad: not 4-way; sticks / trackpads: REMAP_ANALOG_DPAD8)
+ * the four diagonals become inputs of their own with their own bindings, and a diagonal holds neither
+ * of its directions. The D-pad's diagonals are sources 78..81 (bindings here), the sticks' 70..77
+ * (remap_ext.xbind, also the radial menu slices), the trackpads' the gate sources 46..53. Shifted:
+ * the trackpads' gates have theirs in sbind, the D-pad's and sticks' are in sdiag. */
+#define REMAP_DIAG_EXCL 0x01
+#define REMAP_DIAG_INPUTS 5 /* D-pad, left stick, right stick, left pad, right pad */
+#define REMAP_SDIAG_COUNT 12 /* shifted: D-pad 0..3, left stick 4..7, right stick 8..11 */
+struct remap_diag
+{
+	uint8_t flags; /* REMAP_DIAG_* */
+	uint8_t width; /* sticks / pads: angle of each diagonal zone, degrees 10..80 (0 = 45, all 8 equal) */
+	uint8_t delay; /* ms a new zone has to be held before it takes over (D-pad: from the first button) */
+	uint8_t reserved;
+} __packed;
+
+struct remap_v9
+{
+	struct remap_binding dpdiag[4];
+	struct remap_binding sdiag[REMAP_SDIAG_COUNT];
+	struct remap_btime dpdiag_bt[4];
+	struct remap_btime sdiag_bt[REMAP_SDIAG_COUNT];
+	struct remap_diag diag[2][REMAP_DIAG_INPUTS]; /* normal, shifted (the input's shift group) */
+	uint8_t reserved[8];
+} __packed;
+
 struct remap_profile
 {
 	uint8_t magic;
@@ -268,9 +296,11 @@ struct remap_profile
 	struct remap_binding sbind[REMAP_SHIFT_SRC_COUNT]; /* shifted bindings, see remap_shift_src */
 	struct remap_ext ext; /* v7 */
 	struct remap_v8 v8;
+	struct remap_v9 v9;
 } __packed;
 #define REMAP_PROFILE_V6_SIZE 2056
 #define REMAP_PROFILE_V7_SIZE 3144
+#define REMAP_PROFILE_V8_SIZE 3232
 
 /* response curves (v51.7), kept apart from the profiles (sc26re/crv/<slot>): Steam's custom
  * 4-point curve. Slots 0..3 belong to the profiles, slot 4 is global (gyro only). */

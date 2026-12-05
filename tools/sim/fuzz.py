@@ -57,6 +57,16 @@ def rnd_profile(r, name):
                                   region=tuple(r.choice([0, 1, 50, 100, 255]) for _ in range(4)), region_deg=r.choice([0, 1, 60, 255]))
         for t in range(2): p.trig_curve(t, r.choice([0, 0, 1, 50, 300, 65535]))
         if r.random() < .3: p.screen(r.choice([0, 1, 640, 65535]), r.choice([0, 1, 480, 65535]))
+    # v9 area: exclusive diagonals (D-pad / stick / pad, normal and shifted), their bindings and timing
+    if r.random() < .7:
+        for sh in (False, True):
+            for k in range(5):
+                if r.random() < .5: p.diag(k, on=r.random() < .8, width=r.choice([0, 1, 10, 45, 80, 255]),
+                                           delay=r.choice([0, 0, 1, 30, 100, 255]), shifted=sh)
+        for k in range(16):
+            if r.random() < .5: rb(Profile.DPDIAG + 14 * k)
+        for k in range(16):
+            if r.random() < .25: p.b[Profile.DPDIAG_BT + 6 * k: Profile.DPDIAG_BT + 6 * k + 6] = bytes([r.choice([0, 5, 30, 255]), r.choice([0, 10, 40]), r.choice([0, 1, 8, 255]), r.choice([0, 0, 3, 20]), r.choice([0, 0, 5, 30]), r.randrange(4)])
     return p
 
 NOSTEAMCHORD = (1 << 16)

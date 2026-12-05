@@ -13,6 +13,7 @@ V7 = ["python3", "test_v7.py"]
 R1 = ["python3", "test_remap.py"]
 R2 = ["python3", "test_remap2.py"]
 FUZZ = ["python3", "fuzz.py", "11", "10"]
+DIAG = ["python3", "test_diag.py"]
 # (file, original text, mutated text, suites, flavour): flavour "" plain, "gm" with gyro_mouse.c, "asan"
 MUTANTS = [
     ("remap.c", "\t\t\tif(radial_sel[2 + i] >= n)\n\t\t\t{\n\t\t\t\tradial_sel[2 + i] = -1;\n\t\t\t}\n", "", [AUDIT], "asan"),
@@ -32,6 +33,17 @@ MUTANTS = [
     ("imu_raw.h", "c = 1.0f - h2 * (0.5f - h2 * (1.0f / 24.0f));", "c = 1.0f - h2 * 0.5f;", [IMURAW], ""),
     ("imu_raw.h", "o->r[i] += (float)gyro[i] * k;", "o->r[i] += (float)gyro[i] * k * 1.001f;", [IMURAW], ""),
     ("imu_raw.h", "if(o->r[0] * o->r[0] + o->r[1] * o->r[1] + o->r[2] * o->r[2] >= 1e-6f)", "if(o->r[0] * o->r[0] + o->r[1] * o->r[1] + o->r[2] * o->r[2] >= 1e-2f)", [IMURAW], ""),
+    # exclusive diagonals (profile v9)
+    ("remap.c", "if(!(dpad && excl[k].zone == 0U && (excl[k].cand & 1U) && !(z & 1U)))", "if(true)", [DIAG], ""),
+    ("remap.c", "\tif(z == 0U || delay == 0U)\n", "\tif(delay == 0U)\n", [DIAG], ""),
+    ("remap.c", "\tif(now - excl[k].t >= (int64_t)delay)", "\tif(now - excl[k].t > (int64_t)delay + 15)", [DIAG], ""),
+    ("remap.c", "float a, hw = (float)CLAMP(width ? width : 45, 10, 80) * 0.5f;", "float a, hw = (float)CLAMP(width ? width : 45, 10, 80);", [DIAG], ""),
+    ("remap.c", "static const uint8_t gate_of[4] = { 2, 8, 4, 1 };", "static const uint8_t gate_of[4] = { 2, 4, 8, 1 };", [DIAG], ""),
+    ("remap.c", "		if(shifted[sg] && ex)", "		if(shifted[sg])", [DIAG], ""),
+    ("remap.c", "			r->buttons = (r->buttons & ~DP_MASK) | d;\n", "", [DIAG], ""),
+    ("remap.c", "		memset(&p->v9, 0, sizeof(p->v9)); /* exclusive diagonals off */", "", [DIAG], ""),
+    ("remap.c", "			return &q->v9.dpdiag_bt[b - q->v9.dpdiag];", "			return &zero_bt;", [DIAG], ""),
+    ("remap.c", "				diag_on[1 + i] = 0U;\n", "", [DIAG], ""),
     ("imu_raw.h", "\timu_raw_orient_turn(o->q, o->r, q);\n\tfor", "\tq[0] = o->q[0]; q[1] = o->q[1]; q[2] = o->q[2]; q[3] = o->q[3];\n\tfor", [IMURAW], ""),
 ]
 

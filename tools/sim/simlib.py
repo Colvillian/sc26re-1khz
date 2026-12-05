@@ -16,11 +16,14 @@ SRC = dict(BTN, LS_UP=30, LS_DOWN=31, LS_LEFT=32, LS_RIGHT=33, RS_UP=34, RS_DOWN
            LP_CW=54, LP_CCW=55, RP_CW=56, RP_CCW=57, LT_SOFT=58, RT_SOFT=59,
            LS_RING=60, RS_RING=61, LP_RING=62, RP_RING=63, LP_CENTER=64, RP_CENTER=65,
            GYRO_UP=66, GYRO_DOWN=67, GYRO_LEFT=68, GYRO_RIGHT=69,
-           LS_UR=70, LS_DR=71, LS_DL=72, LS_UL=73, RS_UR=74, RS_DR=75, RS_DL=76, RS_UL=77)
-def v8_of(d):
-    """a v6 (2056 bytes) or v7 (3144) profile as the firmware and the page upgrade it: v7 area empty for v6,
+           LS_UR=70, LS_DR=71, LS_DL=72, LS_UL=73, RS_UR=74, RS_DR=75, RS_DL=76, RS_UL=77,
+           DP_UR=78, DP_DR=79, DP_DL=80, DP_UL=81)
+def v9_of(d):
+    """a v6 (2056 bytes), v7 (3144) or v8 (3232) profile as the firmware and the page upgrade it: v7 area empty
+    for v6, v9 area (exclusive diagonals) empty for all of them,
     the v8 shifted clicks (L3, R3, LP_CLICK, RP_CLICK) copies of the normal ones with their timing"""
-    b = bytearray(3232); b[:len(d)] = d; b[1] = 8
+    b = bytearray(3600); b[:min(len(d), 3232)] = d[:3232]; b[1] = 9
+    if d[1] == 8 and len(d) >= 3232: return bytes(b)
     for k, src in enumerate((15, 5, 26, 22)):
         b[3144 + 14 * k:3158 + 14 * k] = b[488 + 14 * src:502 + 14 * src]
         b[3200 + 6 * k:3206 + 6 * k] = b[2056 + 6 * src:2062 + 6 * src]
@@ -43,14 +46,17 @@ PF_BLOCK, PF_GYRO, PF_GYRO_ON = 1, 2, 4
 
 
 class Profile:
-    SIZE = 3232
+    SIZE = 3600
     SCLICK, SCLICK_BT = 3144, 3200      # v8: shifted clicks of LS, RS, LP, RP (sources 15, 5, 26, 22) x14, timing x6
+    # v9: exclusive diagonals - D-pad diagonal bindings (sources 78..81) x14, shifted diagonals (D-pad 0..3,
+    # LS 4..7, RS 8..11) x14, their timing x6, settings [normal, shifted][D-pad, LS, RS, LP, RP] x4
+    DPDIAG, SDIAG, DPDIAG_BT, SDIAG_BT, DIAG = 3232, 3288, 3456, 3480, 3552
     EXT = 2056                      # v7 area: bt[124] x6, xbind[12] x14, anx[12] x12, gyx 16, trig_curve, screen
     BT, XBIND, ANX, GYX, TCURVE, SCREEN = 2056, 2800, 2968, 3112, 3128, 3132
 
     def __init__(self, name="test"):
         self.b = bytearray(self.SIZE)
-        self.b[0], self.b[1] = 0xA7, 8
+        self.b[0], self.b[1] = 0xA7, 9
         self.b[2:2 + len(name)] = name.encode()
 
     def u8(self, o, v): self.b[o] = v & 255
@@ -73,11 +79,15 @@ class Profile:
         struct.pack_into("<BBHHHBbHHHH", self.b, o, mode, flags, dz_in, dz_out, speed, haptic, rotate, curve,
                          ring, anti, press)
 
-    def btime(self, src, hold=0, dbl=0, turbo=0, dstart=0, dend=0, interrupt=False, shifted_index=None):
+    def btime(self, src, hold=0, dbl=0, turbo=0, dstart=0, dend=0, interrupt=False, shifted_index=None,
+              shifted_diag=False):
         # per binding timing in ms (0 = the profile's)
         if isinstance(src, str): src = SRC[src]
         k = (src if src < 66 else 112 + src - 66) if shifted_index is None else 66 + shifted_index
-        struct.pack_into("<6B", self.b, self.BT + 6 * k, hold // 10, dbl // 10, turbo // 5, dstart // 10, dend // 10,
+        o = self.BT + 6 * k
+        if shifted_index is None and src >= 78: o = self.DPDIAG_BT + 6 * (src - 78)
+        if shifted_diag: o = self.SDIAG_BT + 6 * (src - 78 if src >= 78 else 4 + src - 70)
+        struct.pack_into("<6B", self.b, o, hold // 10, dbl // 10, turbo // 5, dstart // 10, dend // 10,
                          1 if interrupt else 0)
 
     def anx(self, i, scale_x=0, scale_y=0, edge_spin=0, slices=0, flags=0, region=(0, 0, 0, 0)):
@@ -86,6 +96,10 @@ class Profile:
 
     def gyx(self, mode=0, space=0, tilt_dz=0, tilt_8way=0, region=(0, 0, 0, 0), region_deg=0):
         struct.pack_into("<4B4BB", self.b, self.GYX, mode, space, tilt_dz, tilt_8way, *region, region_deg)
+
+    def diag(self, k, on=True, width=0, delay=0, shifted=False):
+        # v9 exclusive diagonals: k 0 D-pad, 1 LS, 2 RS, 3 LP, 4 RP; width degrees (0 = 45), delay ms
+        struct.pack_into("<4B", self.b, self.DIAG + 4 * (5 * (1 if shifted else 0) + k), 1 if on else 0, width, delay, 0)
 
     def trig_curve(self, side, x100): self.u16(self.TCURVE + 2 * side, x100)
     def screen(self, w, h): self.u16(self.SCREEN, w); self.u16(self.SCREEN + 2, h)
@@ -96,12 +110,16 @@ class Profile:
         self.b[o + 1] = dpad4
         if an: self.analog(0, base=o + 2, **an)
 
-    def bind(self, src, a0=(), a1=(), a2=(), mode=0, haptic=0, chord=None, shifted_index=None, shifted_click=False):
+    def bind(self, src, a0=(), a1=(), a2=(), mode=0, haptic=0, chord=None, shifted_index=None, shifted_click=False,
+             shifted_diag=False):
         # shifted_click: the v8 binding of a stick / pad click (L3, R3, LP_CLICK, RP_CLICK) while its group is shifted
+        # shifted_diag: the v9 binding of a D-pad (78..81) / stick (70..77) diagonal while its group is shifted
         if isinstance(src, str): src = SRC[src]
         o = (488 + 14 * src) if shifted_index is None else (1412 + 14 * shifted_index)
         if shifted_index is None and src >= 66: o = self.XBIND + 14 * (src - 66)
+        if shifted_index is None and src >= 78: o = self.DPDIAG + 14 * (src - 78)
         if shifted_click: o = self.SCLICK + 14 * [15, 5, 26, 22].index(src)
+        if shifted_diag: o = self.SDIAG + 14 * (src - 78 if src >= 78 else 4 + src - 70)
         self.b[o] = mode
         for g, acts in enumerate((a0, a1, a2)):
             if isinstance(acts, int): acts = (acts,)

@@ -712,9 +712,12 @@ if (MODEL_ONLY) setInterval(placeView, 250);
  * analog_cfg). Unbound inputs and the remapper off: the Steam button's own name. The profiles are
  * read once per connection and again when the remapper saves (its "sc26re_prof_rev" in storage). */
 const BL = (() => {
-  const PSZ = 3232, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
-  /* parts of the profile the labels need: header..sbind, the extra bindings, the shifted clicks */
-  const ANX = 2968, RANGES = [[0, 2056], [XBIND, XBIND + 12 * 14], [ANX, ANX + 12 * 12], [SCLICK, SCLICK + 4 * 14]];
+  const PSZ = 3600, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
+  /* v9 (firmware v51.18+): exclusive diagonals - D-pad diagonal bindings (sources 78..81), shifted D-pad /
+   * stick diagonals (SDIAG: D-pad 0..3, LS 4..7, RS 8..11), settings [normal, shifted][D-pad, LS, RS, LP, RP] */
+  const DPDIAG = 3232, SDIAG = 3288, DIAG = 3552;
+  /* parts of the profile the labels need: header..sbind, the extra bindings, the shifted clicks, the v9 diagonals */
+  const ANX = 2968, RANGES = [[0, 2056], [XBIND, XBIND + 12 * 14], [ANX, ANX + 12 * 12], [SCLICK, SCLICK + 4 * 14], [DPDIAG, DPDIAG + 16 * 14], [DIAG, DIAG + 40]];
   const SHIFT_SRC = [[0,1,2,3],[13,10,12,11],[30,31,32,33,60],[34,35,36,37,61],[38,39,40,41,46,47,48,49,54,55,62,64],[42,43,44,45,50,51,52,53,56,57,63,65],[58,27],[59,23]];
   const SCLICK_SRC = [15, 5, 26, 22], SCLICK_GRP = [2, 3, 4, 5];
   const SIDX = {}, SGRP = {}, SCLK = {}; { let k = 0; SHIFT_SRC.forEach((l, g) => l.forEach(x => { SIDX[x] = k++; SGRP[x] = g; })); }
@@ -728,8 +731,11 @@ const BL = (() => {
   const PAD_MODE = { 3: "Mouse", 4: "Scroll", 5: "Gates", 6: "Joystick", 7: "Flick", 8: "Swipe", 9: "9 zones", 10: "Radial", 12: "Xbox stick", 13: "Mouse region", 14: "Mouse joystick" };
   let prof = [null, null, null, null], loaded = false, want = true, remapOn = null, state = { prof: 0, layer: -1, shift: 0 }, stateT = 0;
   let labels = {}, sig = "";
-  const ok = b => b && b[0] === 0xA7 && b[1] === 8;
-  const bindOff = s => s < 66 ? BIND + s * 14 : XBIND + (s - 66) * 14;
+  const ok = b => b && b[0] === 0xA7 && (b[1] === 8 || b[1] === 9); /* 8: firmware before v51.18 (no diagonals) */
+  const bindOff = s => s < 66 ? BIND + s * 14 : s < 78 ? XBIND + (s - 66) * 14 : DPDIAG + (s - 78) * 14;
+  /* exclusive diagonals of the D-pad (k 0), a stick (1, 2) or a pad (3, 4) in profile b, normal / shifted (L) settings */
+  const dgOn = (b, k, L) => !!(b[DIAG + 4 * (5 * L + k)] & 1) &&
+    (k === 0 ? !(L ? b[SH + 20 + 1] : b[16]) : b[L ? SH + (k + 1) * 20 + 2 : AN + (k - 1) * 18] === 2);
   const bound = (b, o) => { for (let i = 1; i <= 12; i++) if (b[o + i]) return true; return false; };
   const hasLayer = (b, o) => { for (let i = 1; i <= 12; i++) if (b[o + i] >= 0xC4 && b[o + i] < 0xC8) return true; return false; };
   /* where the binding of source s is now: [profile bytes, offset] */
@@ -737,6 +743,9 @@ const BL = (() => {
     const p = prof[state.prof]; if (!ok(p)) return null;
     const g = SGRP[s], sh = g !== undefined && (state.shift >> g) & 1;
     let b = p, o = !sh ? bindOff(s) : s in SCLK ? SCLICK + 14 * SCLK[s] : SBIND + SIDX[s] * 14;
+    if (s >= 70 && s <= 81) { /* D-pad / stick diagonals: shifted ones of their own while the shifted settings are exclusive */
+      const k = s >= 78 ? 0 : 1 + ((s - 70) >> 2);
+      if ((state.shift >> (k === 0 ? 1 : k + 1)) & 1 && dgOn(p, k, 1)) o = SDIAG + 14 * (s >= 78 ? s - 78 : 4 + s - 70); }
     const l = state.layer >= 0 && state.layer !== state.prof && ok(prof[state.layer]) ? prof[state.layer] : null;
     if (l && bound(l, bindOff(s)) && !hasLayer(b, o) && !hasLayer(l, bindOff(s))) { b = l; o = bindOff(s); }
     return [b, o];
@@ -796,9 +805,16 @@ const BL = (() => {
       /* outer ring (or inside the radius: "inner ring"), in every mode but a pad left to Steam */
       const ringOn = !(pad && m === 0) && (ab[ao + 12] | (ab[ao + 13] << 8)) > 0 && m !== 11, inner = !!(ab[ao + 1] & 2);
       if (m === 1 || m === 2) {
-        /* D-pad 4 / 8-way: each direction where it is; 8-way: diagonal arrows between them */
+        /* D-pad 4 / 8-way: each direction where it is; 8-way: diagonal arrows between them. Exclusive diagonals:
+         * each diagonal's own binding at 45 degrees (an empty one shows nothing) and a dial of the 8 zones */
+        const dL = ab !== p ? 0 : ao !== AN + i * 18 ? 1 : 0, ex = m === 2 && dgOn(ab, i + 1, dL);
         for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) put(part, rowsFor(d0 + j, .8), dx, dy);
-        if (m === 2) for (const a of [45, 135, 225, 315]) put(part, [{ ic: [{ n: "diag", rot: a }], t: "", s: .5 }], Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62);
+        if (ex) {
+          (out[part] = out[part] || []).push({ xdial: Math.max(10, Math.min(80, ab[DIAG + 4 * (5 * dL + i + 1) + 1] || 45)) });
+          const ds = i === 0 ? [70, 71, 72, 73] : i === 1 ? [74, 75, 76, 77] : i === 2 ? [47, 49, 48, 46] : [51, 53, 52, 50];
+          ds.forEach((src, k) => { const a = (45 + 90 * k) * Math.PI / 180, r = rowsFor(src, .65); if (r) put(part, r, Math.sin(a) * .62, Math.cos(a) * .62); });
+        }
+        else if (m === 2) for (const a of [45, 135, 225, 315]) put(part, [{ ic: [{ n: "diag", rot: a }], t: "", s: .5 }], Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62);
       } else if (m === 10) {
         /* radial menu: each slice at its angle (0 = up, clockwise) with an arrow that way */
         let list, n;
@@ -829,6 +845,12 @@ const BL = (() => {
       if (ringOn) { const r = rowsFor(60 + i, .6); if (r) (out[part] = out[part] || []).push({ ring: inner ? "in" : "out", rows: r }); }
       if (shiftOf[part]) put(part, shRow(part), 0, pad ? 1.3 : 1.55);
     }
+    /* physical D-pad with exclusive diagonals (v9): the diagonals' bindings in the corners between the arms
+     * (an empty one shows nothing) and a dial of the 8 zones around the cross */
+    if (on) { const L = (state.shift >> 1) & 1 && p[SH + 20] ? 1 : 0;
+      if (dgOn(p, 0, L)) { const it = [{ xdial: 45 }];
+        [78, 79, 80, 81].forEach((s, k) => { const a = (45 + 90 * k) * Math.PI / 180, r = rowsFor(s, .8); if (r) it.push({ rows: r, dx: Math.sin(a) * 1.41, dy: Math.cos(a) * 1.41 }); });
+        out.__dpad = it; } }
     /* gyro tilt: around the whole controller, forward at the top */
     if (on) for (const [s, side, rot] of [[66, "f", 0], [67, "b", 180], [68, "l", 270], [69, "r", 90]]) { const r = withIcon(rowsFor(s, .7), { n: "tilt", rot }); if (r) (out["__tilt_" + side] = []).push({ rows: r, dx: 0, dy: 0 }); }
     return out;
@@ -840,6 +862,7 @@ const BL = (() => {
       const d = await readPath(`sc26re/rmp/${p}/${o.toString(16)}`); if (!d || !d.length) return null;
       b.set(d.slice(0, Math.min(CH, PSZ - o)), o);
       if (o === 0 && !ok(b)) return b; /* empty slot or another layout: nothing more to read */
+      if (a >= DPDIAG && b[1] < 9) break; /* a v8 profile (older firmware): no v9 area */
     }
     return b;
   }
@@ -931,6 +954,20 @@ function drawBinds() {
       for (const it of items) add(it.rows, x, y, fs * 4);
       continue;
     }
+    if (part === "__dpad") {
+      /* the D-pad's centre and its arms' distance from it (unit 1): corners at (±1, ±1), the dial around the cross */
+      const up = parts.get("dpad_up"); if (!up) continue;
+      _bb.makeEmpty(); for (const a of ["up", "down", "left", "right"]) { const q = parts.get("dpad_" + a); if (q) _bb.expandByObject(q.pivot); }
+      if (_bb.isEmpty()) continue; _bb.getCenter(_bc);
+      _bn.copy(camera.position).sub(_bc); if (face.dot(_bn) < 0 || _bc.clone().project(camera).z > 1) continue;
+      const ua = new THREE.Box3().setFromObject(up.pivot).getCenter(new THREE.Vector3()), d = Math.max(.05, ua.distanceTo(_bc)), cc = _bc.clone();
+      const P = (dx, dy) => scr(cc.clone().addScaledVector(ex, dx * d).addScaledVector(ey, dy * d));
+      for (const it of items) {
+        if (it.xdial) { xdial(c, P, it.xdial, .55, 2.25, col, fs); continue; }
+        const [x, y] = P(it.dx, it.dy); add(it.rows, x, y, fs * 2.2);
+      }
+      continue;
+    }
     const p = parts.get(part); if (!p) continue;
     _bb.setFromObject(p.pivot); if (_bb.isEmpty()) continue; _bb.getCenter(_bc);
     /* face controls only while the face turns to the camera, back buttons while the back does (or popped out) */
@@ -953,6 +990,7 @@ function drawBinds() {
         c.globalAlpha = 1;
         continue;
       }
+      if (it.xdial) { xdial(c, P, it.xdial, .3, pad ? .95 : 1.15, col, fs); continue; }
       if (it.grid) {
         /* the 3 x 3 grid's lines across the pad (turned with it), thin and half see-through */
         const [gL, gR, gT, gB] = it.grid, e = .92;
@@ -984,6 +1022,16 @@ function drawBinds() {
   }
   unclutter(blocks, fs * 1.5);
   for (const b of blocks) paintBlock(c, b.B, b.x, b.y, col);
+}
+/* exclusive diagonals' dial: inner and outer circle and the 8 zone borders, each diagonal zone w degrees wide
+ * (P: the part's own coordinates, turned with a pad) */
+function xdial(c, P, w, r0, r1, col, fs) {
+  c.lineWidth = Math.max(1.5, fs * 0.07); c.strokeStyle = col; c.globalAlpha = .55; c.shadowBlur = 0;
+  for (let k = 0; k < 4; k++) for (const sg of [-1, 1]) {
+    const a = (45 + 90 * k + sg * w / 2) * Math.PI / 180, [x0, y0] = P(Math.sin(a) * r0, Math.cos(a) * r0), [x1, y1] = P(Math.sin(a) * r1, Math.cos(a) * r1);
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); }
+  for (const rr of [r0, r1]) { c.beginPath(); for (let k = 0; k <= 48; k++) { const t = k / 48 * 2 * Math.PI, [px, py] = P(Math.cos(t) * rr, Math.sin(t) * rr); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke(); }
+  c.globalAlpha = 1;
 }
 function label(c, t, x, y, px, col) {
   c.font = FONT(px); c.lineWidth = Math.max(2, px * 0.22); c.strokeStyle = "rgba(8,12,20,.9)"; c.shadowBlur = 0; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y);

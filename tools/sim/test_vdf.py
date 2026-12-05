@@ -407,6 +407,23 @@ def chorded_press_both_ways():
     s.run(30, LB=1); s.run(30, A=1); assert key("t") in held(s); s.run(30, A=0, LB=0)
     roundtrip(config([g], [(0, "Default", [(0, "button_diamond active")])]))
 
+@test
+def exclusive_diagonals_are_named_as_left_out():
+    # v9: Steam Input has no exclusive diagonals: the export keeps 8-way and lists them as left out
+    p = Profile(); p.bind("DUP", key("w")); p.bind("DP_UR", key("1")); p.diag(0, on=True, delay=30)
+    p.analog(1, DPAD8, dz_in=2000); p.diag(2, on=True, width=30)
+    p.analog(2, DPAD8, dz_in=2000); p.diag(3, on=False, width=30)            # off: not listed
+    p.analog(0, DPAD4, dz_in=2000); p.diag(1, on=True)                       # 4-way: does not apply
+    r = vdf(export=[bytes(p.b), None, None, None])
+    d = " | ".join(r["dropped"])
+    assert "exclusive diagonals of the D-pad:" in d and "exclusive diagonals of the right stick:" in d, d
+    assert "left trackpad" not in d and "left stick" not in d, d
+    p.shift(1, BTN["LB"]); p.diag(0, on=True, shifted=True)
+    d = " | ".join(vdf(export=[bytes(p.b), None, None, None])["dropped"])
+    assert "exclusive diagonals of the D-pad (shifted)" in d, d
+    q = Profile(); q.bind("A", key("a"))
+    assert not any("diagonal" in x for x in vdf(export=[bytes(q.b), None, None, None])["dropped"])
+
 if __name__ == "__main__":
     ok = 0
     for t in TESTS:

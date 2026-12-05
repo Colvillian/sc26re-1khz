@@ -19,7 +19,7 @@ def firmware_upgrades_v6_uploads():
             assert s.feature(0xEE, "sc26re/rmp/2/%x" % o, d[o:o + 40])[0] == 0
         assert s.feature(0xEF, "sc26re/rmp/2")[0] == 0
         b = s.download(2)
-        assert b == v8_of(d), f
+        assert b == v9_of(d), f
 
 @test
 def page_upgrade_matches_the_firmware():
@@ -31,7 +31,7 @@ def page_upgrade_matches_the_firmware():
         r = subprocess.run(["node", "-e", js, os.path.join(DIR, f)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         b = bytes(json.loads(r.stdout)); d = data(f)
-        assert b == v8_of(d), f
+        assert b == v9_of(d), f
 
 def expected(p, s):
     """what a plain binding (no press modes) of button s does: keys, mouse buttons, pad bits"""

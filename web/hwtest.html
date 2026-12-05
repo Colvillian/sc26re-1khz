@@ -60,11 +60,13 @@ async function cfgGet(n){ const b=await read("sc26re/"+n); return b.length>=2?s1
 async function cfgSet(n,v){ await send("sc26re/"+n,0xEE,[v&255,(v>>8)&255]); await send("sc26re/"+n,0xEF); }
 const hex=s=>Uint8Array.from(s.match(/../g).map(h=>parseInt(h,16)));
 const tohex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
-const PSIZE=3232;
-async function profRead(slot){ const out=new Uint8Array(PSIZE); let o=0;
-  while(o<PSIZE){ const d=await read(`sc26re/rmp/${slot}/${o.toString(16)}`); if(!d.length) throw new Error("profile read failed"); out.set(d.slice(0,PSIZE-o),o); o+=d.length; }
+const PSIZE=3600, PSIZE_V8=3232; /* profile v9 (firmware v51.18+); v8 before */
+async function profRead(slot){ const out=new Uint8Array(PSIZE); let o=0, n=PSIZE;
+  while(o<n){ const d=await read(`sc26re/rmp/${slot}/${o.toString(16)}`); if(!d.length) throw new Error("profile read failed"); out.set(d.slice(0,n-o),o); o+=d.length;
+    if(o>=2&&out[1]<9) n=PSIZE_V8; /* an older firmware's profile: nothing after the v8 area */ }
+  if(n<PSIZE) return out.slice(0,n);
   return out; }
-async function profWrite(slot,b){ for(let o=0;o<PSIZE;o+=40) await send(`sc26re/rmp/${slot}/${o.toString(16)}`,0xEE,Array.from(b.slice(o,o+40))); await send(`sc26re/rmp/${slot}`,0xEF); }
+async function profWrite(slot,b){ for(let o=0;o<b.length;o+=40) await send(`sc26re/rmp/${slot}/${o.toString(16)}`,0xEE,Array.from(b.slice(o,o+40))); await send(`sc26re/rmp/${slot}`,0xEF); }
 function download(text,name){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"application/json"})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000); }
 
 async function open(d){ if(!d.opened) await d.open(); dev=d; }

@@ -12,11 +12,12 @@ async function feature(op, path, data = []) {
   const p = Buffer.from(path), req = Buffer.alloc(64); req[0] = op; req[1] = p.length + 1 + data.length; p.copy(req, 2); Buffer.from(data).copy(req, 3 + p.length);
   return Buffer.from((await post('/feature', req.toString('hex'))).rsp, 'hex');
 }
-async function slot3() { let out = ''; for (let o = 0; o < 3232; ) { const r = await feature(0xED, 'sc26re/rmp/3/' + o.toString(16)); const d = r.slice(4, 3 + r[1]); out += d.toString('hex'); o += d.length; } return out; }
+async function slot3() { let out = ''; for (let o = 0; o < 3600; ) { const r = await feature(0xED, 'sc26re/rmp/3/' + o.toString(16)); const d = r.slice(4, 3 + r[1]); out += d.toString('hex'); o += d.length; } return out; }
 (async () => {
   /* something in slot 4 and profile 2 active before the test */
-  const mine = Buffer.alloc(3232); mine[0] = 0xA7; mine[1] = 8; mine.write('mine', 2);
-  for (let o = 0; o < 3232; o += 40) await feature(0xEE, 'sc26re/rmp/3/' + o.toString(16), [...mine.slice(o, o + 40)]);
+  /* v9 with exclusive D-pad diagonals and an up-right binding: the restore must bring the v9 area back too */
+  const mine = Buffer.alloc(3600); mine[0] = 0xA7; mine[1] = 9; mine.write('mine', 2); mine[3552] = 1; mine[3554] = 30; mine[3233] = 0x1E;
+  for (let o = 0; o < 3600; o += 40) await feature(0xEE, 'sc26re/rmp/3/' + o.toString(16), [...mine.slice(o, o + 40)]);
   await feature(0xEF, 'sc26re/rmp/3');
   await feature(0xEE, 'sc26re/remap_profile', [1, 0]); await feature(0xEF, 'sc26re/remap_profile');
   /* no Xbox pad at the PC (pad_out 0, as the cases were exported): Xbox outputs reach Steam */

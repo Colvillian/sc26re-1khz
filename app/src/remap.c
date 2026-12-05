@@ -82,9 +82,11 @@ static bool release_ok_now(void)
 #define PATH_PREFIX "sc26re/rmp/"
 #define CHUNK 48
 
-BUILD_ASSERT(sizeof(struct remap_profile) == 3232, "remap profile layout (web/remap.html)");
+BUILD_ASSERT(sizeof(struct remap_profile) == 3600, "remap profile layout (web/remap.html)");
 BUILD_ASSERT(offsetof(struct remap_profile, ext) == REMAP_PROFILE_V6_SIZE, "v7 area after the v6 layout");
 BUILD_ASSERT(offsetof(struct remap_profile, v8) == REMAP_PROFILE_V7_SIZE, "v8 area after the v7 layout");
+BUILD_ASSERT(offsetof(struct remap_profile, v9) == REMAP_PROFILE_V8_SIZE, "v9 area after the v8 layout");
+BUILD_ASSERT(REMAP_SRC_DPAD_DIAG == REMAP_BIND_COUNT + REMAP_XBIND_COUNT, "D-pad diagonals after the xbind sources");
 
 static struct remap_profile profiles[REMAP_PROFILES];
 
@@ -185,16 +187,18 @@ void remap_power_off(void)
 
 struct src_state
 {
+	/* 64-bit times first, then 32-bit, then bytes: 56 bytes (64 with the old order's padding) */
+	int64_t t_down;
+	int64_t t_up;
+	int64_t pulse_until;   /* group 0 pulsed (tap) until */
+	int64_t release_until; /* release press: group 2 tapped until */
+	int32_t t_pdown, t_pup; /* ms, low 32 bits of the uptime */
 	bool down;
 	bool toggled;
 	bool waiting_double; /* released after a short press, a second press may follow */
 	int8_t held_group;   /* group active while held: -1 none, 0..2 */
-	int64_t t_down;
-	int64_t t_up;
-	int64_t pulse_until; /* group 0 pulsed (tap) until */
 	int8_t pulse_group;
 	uint8_t pulse_more;    /* taps that came while one was still held: played after it */
-	int64_t release_until; /* release press: group 2 tapped until */
 	uint8_t cycle;         /* cycle: next set */
 	bool block;            /* held when the profile changed: ignored until released */
 	bool interrupted;      /* long press cancelled by another input (per binding option) */
@@ -203,8 +207,8 @@ struct src_state
 	bool turbo_on;         /* turbo: its press is out in this report */
 	bool turbo_again;      /* turbo: a press went out in this hold already (the next ones are repeats) */
 	bool pulse_rel;        /* a tap source with "release press": its release set is tapped next */
-	int32_t t_pdown, t_pup; /* ms, low 32 bits of the uptime */
 };
+BUILD_ASSERT(sizeof(struct src_state) == 56, "src_state packing");
 static bool block_pressed; /* this report: block every source that is down */
 static uint32_t switch_hide;  /* buttons held through a profile switch: hidden from the pad until let go */
 static struct src_state st[REMAP_SRC_COUNT];
@@ -431,6 +435,10 @@ static int src_side(int s)
 	{
 		return 2; /* gyro: both sides */
 	}
+	if(s >= REMAP_SRC_DPAD_DIAG)
+	{
+		return 0; /* D-pad diagonals */
+	}
 	return (s - REMAP_SRC_LS_DIAG) / 4;
 }
 
@@ -527,6 +535,99 @@ static uint8_t gate_mask(float fx, float fy, float dz)
 	return fy >= 0.0f ? (fx < 0.0f ? 1U : 2U) : (fx < 0.0f ? 4U : 8U);
 }
 
+/* exclusive diagonals (v9): zone 0 none, 1..8 clockwise from up: odd = a direction (1 up, 3 right,
+ * 5 down, 7 left), even = a diagonal (2 up-right, 4 down-right, 6 down-left, 8 up-left) */
+static uint8_t diag_on[REMAP_DIAG_INPUTS]; /* this report: bit 0 up-right, 1 down-right, 2 down-left, 3 up-left */
+static struct
+{
+	uint8_t zone; /* the one that acts */
+	uint8_t cand; /* the one under the finger / stick / buttons, waiting for the delay */
+	int64_t t;    /* cand since */
+} excl[REMAP_DIAG_INPUTS];
+
+static uint8_t excl_zone(float fx, float fy, float dz, uint8_t width)
+{
+	float a, hw = (float)CLAMP(width ? width : 45, 10, 80) * 0.5f;
+
+	if(fx * fx + fy * fy < dz * dz)
+	{
+		return 0U;
+	}
+	a = atan2f(fx, fy) * 57.29578f; /* 0 = up, clockwise */
+	if(a < 0.0f)
+	{
+		a += 360.0f;
+	}
+	for(int k = 0; k < 4; ++k)
+	{
+		if(fabsf(a - (float)(45 + 90 * k)) < hw)
+		{
+			return (uint8_t)(2 + 2 * k);
+		}
+	}
+	return (uint8_t)(1 + 2 * (((int)((a + 45.0f) / 90.0f)) & 3));
+}
+
+/* the physical D-pad's buttons as a zone: opposite buttons cancel out */
+static uint8_t excl_zone_dpad(uint32_t d)
+{
+	static const uint8_t z[3][3] = { { 8, 1, 2 }, { 7, 0, 3 }, { 6, 5, 4 } }; /* [down - up + 1][right - left + 1] */
+	int v = (int)((d >> CONTROLLER_BUTTON_DPAD_DOWN) & 1U) - (int)((d >> CONTROLLER_BUTTON_DPAD_UP) & 1U);
+	int h = (int)((d >> CONTROLLER_BUTTON_DPAD_RIGHT) & 1U) - (int)((d >> CONTROLLER_BUTTON_DPAD_LEFT) & 1U);
+
+	return z[v + 1][h + 1];
+}
+
+/* a new zone takes over once it was held for the delay; nothing (released, centre) at once. The
+ * D-pad's second button joins the first one's wait (a diagonal pressed a little unevenly), and
+ * letting go of a diagonal one button first never shows the direction left over. */
+static uint8_t excl_filter(int k, uint8_t z, uint8_t delay, bool dpad, int64_t now)
+{
+	if(z == 0U || delay == 0U)
+	{
+		excl[k].zone = excl[k].cand = z;
+		excl[k].t = now;
+		return z;
+	}
+	if(z == excl[k].zone)
+	{
+		excl[k].cand = z; /* back where it was: nothing waits */
+		return z;
+	}
+	if(z != excl[k].cand)
+	{
+		if(!(dpad && excl[k].zone == 0U && (excl[k].cand & 1U) && !(z & 1U)))
+		{
+			excl[k].t = now;
+		}
+		excl[k].cand = z;
+	}
+	if(now - excl[k].t >= (int64_t)delay)
+	{
+		excl[k].zone = excl[k].cand;
+	}
+	return excl[k].zone;
+}
+
+static void excl_off(int k)
+{
+	diag_on[k] = 0U;
+	excl[k].zone = excl[k].cand = 0U;
+}
+
+/* a zone's direction bits (bit 0 up, 1 down, 2 left, 3 right) and diagonal bits (diag_on) */
+static uint8_t excl_dirs(uint8_t z)
+{
+	static const uint8_t d[9] = { 0, 1, 0, 8, 0, 2, 0, 4, 0 };
+
+	return d[z <= 8U ? z : 0U];
+}
+
+static uint8_t excl_diags(uint8_t z)
+{
+	return (z != 0U && z <= 8U && !(z & 1U)) ? (uint8_t)BIT(z / 2U - 1U) : 0U;
+}
+
 static void wheel(int j, const struct remap_analog *an, bool active, float fx, float fy)
 {
 	float a, step;
@@ -573,9 +674,14 @@ static void wheel(int j, const struct remap_analog *an, bool active, float fx, f
 
 static bool src_pressed(int s)
 {
+	if(s >= REMAP_SRC_DPAD_DIAG)
+	{
+		return (diag_on[0] & BIT(s - REMAP_SRC_DPAD_DIAG)) != 0U;
+	}
 	if(s >= REMAP_SRC_LS_DIAG)
 	{
-		return false; /* stick diagonals: radial menu slices, pulses */
+		/* exclusive diagonals (in radial menus the slices are pulses, handled before) */
+		return (diag_on[1 + (s - REMAP_SRC_LS_DIAG) / 4] & BIT((s - REMAP_SRC_LS_DIAG) % 4)) != 0U;
 	}
 	if(s >= REMAP_SRC_GYRO_UP)
 	{
@@ -830,6 +936,14 @@ static const struct remap_btime *btime_lookup(const struct remap_binding *b)
 		if(b >= q->v8.sclick && b < q->v8.sclick + REMAP_SCLICK_COUNT)
 		{
 			return &q->v8.sclick_bt[b - q->v8.sclick];
+		}
+		if(b >= q->v9.dpdiag && b < q->v9.dpdiag + 4)
+		{
+			return &q->v9.dpdiag_bt[b - q->v9.dpdiag];
+		}
+		if(b >= q->v9.sdiag && b < q->v9.sdiag + REMAP_SDIAG_COUNT)
+		{
+			return &q->v9.sdiag_bt[b - q->v9.sdiag];
 		}
 	}
 	return &zero_bt;
@@ -2136,7 +2250,7 @@ static int analog_of_src(int s)
 	{
 		return 2 + s - REMAP_SRC_LPAD_CENTER;
 	}
-	if(s >= REMAP_SRC_LS_DIAG && s < REMAP_SRC_COUNT)
+	if(s >= REMAP_SRC_LS_DIAG && s < REMAP_SRC_DPAD_DIAG)
 	{
 		return (s - REMAP_SRC_LS_DIAG) / 4;
 	}
@@ -2161,7 +2275,32 @@ static const struct remap_analog *analog_cfg(const struct remap_profile *p, int 
 
 static const struct remap_binding *bind_at(const struct remap_profile *p, int s)
 {
-	return s < REMAP_BIND_COUNT ? &p->bind[s] : &p->ext.xbind[s - REMAP_BIND_COUNT];
+	return s < REMAP_BIND_COUNT       ? &p->bind[s]
+	       : s < REMAP_SRC_DPAD_DIAG ? &p->ext.xbind[s - REMAP_BIND_COUNT]
+	                                 : &p->v9.dpdiag[s - REMAP_SRC_DPAD_DIAG];
+}
+
+/* exclusive diagonals (v9) of the D-pad (0), a stick (1, 2) or a trackpad (3, 4): on in 8-way */
+static bool diag_excl(const struct remap_diag *dg, bool eight_way)
+{
+	return eight_way && (dg->flags & REMAP_DIAG_EXCL) != 0U;
+}
+
+/* the diagonal settings of the stick / pad settings analog_cfg() picks (D-pad: shift only) */
+static const struct remap_diag *diag_cfg(const struct remap_profile *p, int k)
+{
+	const struct remap_profile *l = layer_profile();
+	int i = k - 1;
+
+	if(k == 0)
+	{
+		return &p->v9.diag[shifted[REMAP_SHIFT_DPAD] ? 1 : 0][0];
+	}
+	if(l != NULL && l->an[i].mode != REMAP_ANALOG_PASS && analog_of_src(layer_holder) != i)
+	{
+		return &l->v9.diag[0][k];
+	}
+	return &p->v9.diag[shifted[REMAP_SHIFT_LS + i] ? 1 : 0][k];
 }
 
 static const struct remap_binding *binding_l(const struct remap_profile *p, int s, const struct remap_profile *l)
@@ -2170,6 +2309,21 @@ static const struct remap_binding *binding_l(const struct remap_profile *p, int 
 	const struct remap_binding *b = !(g >= 0 && shifted[g]) ? bind_at(p, s)
 	                                : src_sidx[s] >= REMAP_SHIFT_SRC_COUNT ? &p->v8.sclick[src_sidx[s] - REMAP_SHIFT_SRC_COUNT]
 	                                                                       : &p->sbind[src_sidx[s]];
+
+	if(s >= REMAP_SRC_LS_DIAG)
+	{
+		/* D-pad / stick diagonals: shifted ones of their own while the shifted settings have
+		 * exclusive diagonals (a stick's radial menu keeps its slices) */
+		int k = s >= REMAP_SRC_DPAD_DIAG ? 0 : 1 + (s - REMAP_SRC_LS_DIAG) / 4;
+		int sg = k == 0 ? REMAP_SHIFT_DPAD : REMAP_SHIFT_LS + k - 1;
+		bool ex = k == 0 ? diag_excl(&p->v9.diag[1][0], !p->shift[sg].dpad_4way)
+		                 : diag_excl(&p->v9.diag[1][k], p->shift[sg].an.mode == REMAP_ANALOG_DPAD8);
+
+		if(shifted[sg] && ex)
+		{
+			b = &p->v9.sdiag[s >= REMAP_SRC_DPAD_DIAG ? s - REMAP_SRC_DPAD_DIAG : 4 + s - REMAP_SRC_LS_DIAG];
+		}
+	}
 
 	/* action layer: its bound inputs win; the input holding the layer keeps its own.
 	 * Layer actions inside a layer are ignored (no nesting): two layers calling
@@ -2603,6 +2757,17 @@ void remap_process(struct controller_report *r, float dt)
 					st[sclick_src[k]].held_group = -1;
 				}
 			}
+			if(g >= REMAP_SHIFT_DPAD && g <= REMAP_SHIFT_RS)
+			{
+				/* the D-pad's / stick's diagonals (shifted ones in v9.sdiag) */
+				int d0 = g == REMAP_SHIFT_DPAD ? REMAP_SRC_DPAD_DIAG : REMAP_SRC_LS_DIAG + 4 * (g - REMAP_SHIFT_LS);
+
+				for(int k = d0; k < d0 + 4; ++k)
+				{
+					memset(&st[k], 0, sizeof(st[0]));
+					st[k].held_group = -1;
+				}
+			}
 			if(g >= REMAP_SHIFT_LPAD && g <= REMAP_SHIFT_RPAD)
 			{
 				wheel_valid[g - REMAP_SHIFT_LPAD] = false;
@@ -2614,11 +2779,35 @@ void remap_process(struct controller_report *r, float dt)
 	{
 		uint32_t d = raw & DP_MASK;
 
-		if((shifted[REMAP_SHIFT_DPAD] ? p->shift[REMAP_SHIFT_DPAD].dpad_4way : p->dpad_4way) && d != 0U)
+		bool four = shifted[REMAP_SHIFT_DPAD] ? p->shift[REMAP_SHIFT_DPAD].dpad_4way : p->dpad_4way;
+		const struct remap_diag *dg = diag_cfg(p, 0);
+
+		if(four && d != 0U)
 		{
 			d = (dp4_keep & d) ? dp4_keep : (d & (~d + 1U));
 		}
 		dp4_keep = d;
+		if(diag_excl(dg, !four))
+		{
+			/* exclusive diagonals: a diagonal is its own input, the directions let go. Unbound
+			 * directions reach Steam the same way (not the raw buttons). */
+			static const uint8_t bit[4] = { CONTROLLER_BUTTON_DPAD_UP, CONTROLLER_BUTTON_DPAD_DOWN,
+			                                CONTROLLER_BUTTON_DPAD_LEFT, CONTROLLER_BUTTON_DPAD_RIGHT };
+			uint8_t z = excl_filter(0, excl_zone_dpad(d), dg->delay, true, now);
+			uint8_t m = excl_dirs(z);
+
+			d = 0U;
+			for(int k = 0; k < 4; ++k)
+			{
+				d |= (m & BIT(k)) ? BIT(bit[k]) : 0U;
+			}
+			diag_on[0] = excl_diags(z);
+			r->buttons = (r->buttons & ~DP_MASK) | d;
+		}
+		else
+		{
+			excl_off(0);
+		}
 		btn = (raw & ~DP_MASK) | d;
 	}
 	/* invert / rotate sticks and pads as set */
@@ -2654,15 +2843,31 @@ void remap_process(struct controller_report *r, float dt)
 		ring_on[i] = ring_test(an, fx, fy);
 		dirs[i] = (an->mode == REMAP_ANALOG_DPAD4 || an->mode == REMAP_ANALOG_DPAD8) ? dir_mask(an->mode, fx, fy, dz) : 0U;
 		{
+			const struct remap_diag *dg = diag_cfg(p, 1 + i);
+
+			if(diag_excl(dg, an->mode == REMAP_ANALOG_DPAD8))
+			{
+				uint8_t z = excl_filter(1 + i, excl_zone(fx, fy, dz, dg->width), dg->delay, false, now);
+
+				dirs[i] = excl_dirs(z);
+				diag_on[1 + i] = excl_diags(z);
+			}
+			else
+			{
+				excl_off(1 + i);
+			}
+		}
+		{
 			/* "ring first": some games take Shift + W for a sprint only when Shift came first;
 			 * the stick reaches the ring after the direction, so the direction lets go for one
 			 * pass when the ring comes on and is pressed again with it */
 			static bool ring_was[2];
 
-			if((an->flags & REMAP_AF_RING_FIRST) && dirs[i] != 0U && ring_on[i] && !ring_was[i] &&
+			if((an->flags & REMAP_AF_RING_FIRST) && (dirs[i] | diag_on[1 + i]) != 0U && ring_on[i] && !ring_was[i] &&
 			   !(an->flags & REMAP_AF_RING_INVERT))
 			{
 				dirs[i] = 0U;
+				diag_on[1 + i] = 0U;
 			}
 			ring_was[i] = ring_on[i];
 		}
@@ -2764,6 +2969,30 @@ void remap_process(struct controller_report *r, float dt)
 		                  ? dir_mask(an->mode, fx, fy, dz)
 		                  : 0U;
 		gates[j] = act && an->mode == REMAP_ANALOG_GATES ? gate_mask(fx, fy, dz) : 0U;
+		{
+			const struct remap_diag *dg = diag_cfg(p, 3 + j);
+
+			if(diag_excl(dg, an->mode == REMAP_ANALOG_DPAD8))
+			{
+				/* the diagonals are the gate sources: up-right = top-right (bit 1), down-right =
+				 * bottom-right (3), down-left = bottom-left (2), up-left = top-left (0) */
+				static const uint8_t gate_of[4] = { 2, 8, 4, 1 };
+				uint8_t z = excl_filter(3 + j, act ? excl_zone(fx, fy, dz, dg->width) : 0U, dg->delay, false, now);
+				uint8_t dm = excl_diags(z);
+
+				dirs[2 + j] = excl_dirs(z);
+				gates[j] = 0U;
+				for(int k = 0; k < 4; ++k)
+				{
+					gates[j] |= (dm & BIT(k)) ? gate_of[k] : 0U;
+				}
+				diag_on[3 + j] = dm;
+			}
+			else
+			{
+				excl_off(3 + j);
+			}
+		}
 		center_on[j] = false;
 		bool touched = (raw & BIT(j ? CONTROLLER_BUTTON_RIGHT_TOUCHPAD_TOUCH : CONTROLLER_BUTTON_LEFT_TOUCHPAD_TOUCH)) != 0U;
 
@@ -2862,6 +3091,11 @@ void remap_process(struct controller_report *r, float dt)
 			else if(touched && an->mode == REMAP_ANALOG_GRID)
 			{
 				zone = (int16_t)grid_zone;
+			}
+			else if(touched && diag_excl(diag_cfg(p, 3 + j), an->mode == REMAP_ANALOG_DPAD8))
+			{
+				/* the zone the finger is in, before the delay: felt the moment it gets there */
+				zone = excl_zone(fx, fy, dz, diag_cfg(p, 3 + j)->width);
 			}
 			else if(touched && (an->mode == REMAP_ANALOG_DPAD4 || an->mode == REMAP_ANALOG_DPAD8))
 			{
@@ -3218,7 +3452,7 @@ void remap_process(struct controller_report *r, float dt)
 	const struct remap_profile *loop_l = layer_profile(); /* the same for every source */
 	{
 		/* unbound sources do nothing below: find the bound ones only when the profile,
-		 * the layer or the shift state changes (looking all 78 up took ~0.3 ms a pass) */
+		 * the layer or the shift state changes (looking all 78 up took ~0.3 ms a pass; 82 since v9) */
 		uint8_t sh = 0;
 
 		for(int g = 0; g < REMAP_SHIFT_GROUPS; ++g)
@@ -4246,7 +4480,8 @@ bool remap_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
  * was cut off.
  */
 /* a v6 profile (saved before v7, or written by an older page) becomes v7 with an empty v7 area;
- * a v7 one becomes v8 with its shifted clicks the same as the normal ones (as they acted) */
+ * a v7 one becomes v8 with its shifted clicks the same as the normal ones (as they acted);
+ * a v8 one becomes v9 with exclusive diagonals off */
 static void upgrade(struct remap_profile *p)
 {
 	if(p->magic == REMAP_MAGIC && p->version == REMAP_VERSION_V6)
@@ -4262,6 +4497,11 @@ static void upgrade(struct remap_profile *p)
 			p->v8.sclick[k] = p->bind[sclick_src[k]];
 			p->v8.sclick_bt[k] = p->ext.bt[sclick_src[k]];
 		}
+		p->version = REMAP_VERSION_V8;
+	}
+	if(p->magic == REMAP_MAGIC && p->version == REMAP_VERSION_V8)
+	{
+		memset(&p->v9, 0, sizeof(p->v9)); /* exclusive diagonals off */
 		p->version = REMAP_VERSION;
 	}
 }
@@ -4412,7 +4652,8 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 
 	ARG_UNUSED(param);
 	if(key == NULL || key[0] < '0' || key[0] >= '0' + REMAP_PROFILES || key[1] != '\0' ||
-	   (len != sizeof(struct remap_profile) && len != REMAP_PROFILE_V7_SIZE && len != REMAP_PROFILE_V6_SIZE))
+	   (len != sizeof(struct remap_profile) && len != REMAP_PROFILE_V8_SIZE && len != REMAP_PROFILE_V7_SIZE &&
+	    len != REMAP_PROFILE_V6_SIZE))
 	{
 		return 0;
 	}

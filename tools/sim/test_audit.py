@@ -253,7 +253,7 @@ def v7_profile_keeps_its_click_in_a_mode_shift():
         assert s.feature(0xEE, "sc26re/rmp/0/%x" % o, bytes(b[o:o + 40]))[0] == 0
     assert s.feature(0xEF, "sc26re/rmp/0")[0] == 0
     s.cfg("remap_profile", 0); s.cfg("remap_on", 1); s.run(5)
-    assert s.download(0) == v8_of(bytes(b))
+    assert s.download(0) == v9_of(bytes(b))
     s.log = []; s.run(30, L5=1, LP_TOUCH=1); s.run(50, LP_CLICK=1); s.run(50, LP_CLICK=0)
     assert key("q") in set(c for k in Events(s.log).kbd() for c in k)
 

@@ -9,7 +9,7 @@
     if (!await HWREG.connect()) return 'no controller';
     const bRead = async (pre, size) => { const out = new Uint8Array(size); for (let o = 0; o < size;) { const x = await rd(pre + '/' + o.toString(16)); if (!x.length) return null; out.set(x.slice(0, size - o), o); o += x.length; } return out; };
     const bWrite = async (pre, b) => { for (let a = 0; a < 4; a++) { for (let o = 0; o < b.length; o += 40) await snd(pre + '/' + o.toString(16), 0xEE, Array.from(b.slice(o, o + 40))); await snd(pre, 0xEF); const r = await bRead(pre, b.length); if (r && r.every((v, k) => v === b[k])) return true; } return false; };
-    const bk = { prof3: await bRead('sc26re/rmp/3', 3232), acc3: await bRead('sc26re/acc/3', 32), rp: await get('remap_profile'), on: await get('remap_on'), gm: await get('gm_enabled'), act: await get('gm_act_mode'), ab: await get('gm_act_button') };
+    const bk = { prof3: ((await bRead('sc26re/rmp/3', 3600)) || await bRead('sc26re/rmp/3', 3232)), acc3: await bRead('sc26re/acc/3', 32), rp: await get('remap_profile'), on: await get('remap_on'), gm: await get('gm_enabled'), act: await get('gm_act_mode'), ab: await get('gm_act_button') };
     const res = []; let err = null, restored = false;
     const runScript = async steps => {
       const sb = new Uint8Array(steps.length * 42), v = new DataView(sb.buffer);
@@ -30,7 +30,7 @@
       const G = 8192, R = Math.PI / 180; // 1 g = 8192 here: the firmware measures in units of its own gravity average
       const tilt = (f, s) => { f *= R; s *= R; return { ax: Math.round(-Math.sin(s) * G), ay: Math.round(-Math.sin(f) * Math.cos(s) * G), az: Math.round(Math.cos(f) * Math.cos(s) * G) }; };
       // profile: Tilt forward / back / left / right -> pad A / B / X / Y
-      const pb = new Uint8Array(3232); pb[0] = 0xA7; pb[1] = 8; pb.set(new TextEncoder().encode('acctest'), 2); pb[2801] = 0x80; pb[2815] = 0x81; pb[2829] = 0x82; pb[2843] = 0x83;
+      const pb = new Uint8Array(bk.prof3 && bk.prof3.length === 3600 ? 3600 : 3232); pb[0] = 0xA7; pb[1] = pb.length === 3600 ? 9 : 8; /* profile v9 from firmware v51.18 */ pb.set(new TextEncoder().encode('acctest'), 2); pb[2801] = 0x80; pb[2815] = 0x81; pb[2829] = 0x82; pb[2843] = 0x83;
       if (!await bWrite('sc26re/rmp/3', pb)) throw new Error('test profile did not write');
       await set('remap_profile', 3, false); await set('remap_on', 1, false); if (bk.gm) await set('gm_enabled', 0, false);
       const blob = c => { const b = new Uint8Array(32), v = new DataView(b.buffer); b[0] = c.st || 0; b[1] = c.fl || 0; v.setUint16(2, c.sens || 100, true); v.setUint16(4, c.dz || 0, true); b[6] = c.btn || 0; v.setUint16(8, c.bs || 100, true); v.setUint16(10, c.gs || 100, true); (c.g || []).forEach((a, k) => { b[12 + 2 * k] = a; }); return b; };
@@ -103,11 +103,11 @@
     if (!await HWREG.connect()) return 'no controller';
     const bRead = async (pre, size) => { const out = new Uint8Array(size); for (let o = 0; o < size;) { const x = await rd(pre + '/' + o.toString(16)); if (!x.length) return null; out.set(x.slice(0, size - o), o); o += x.length; } return out; };
     const bWrite = async (pre, b) => { for (let a = 0; a < 4; a++) { for (let o = 0; o < b.length; o += 40) await snd(pre + '/' + o.toString(16), 0xEE, Array.from(b.slice(o, o + 40))); await snd(pre, 0xEF); const r = await bRead(pre, b.length); if (r && r.every((v, k) => v === b[k])) return true; } return false; };
-    const bk = { prof3: await bRead('sc26re/rmp/3', 3232), acc3: await bRead('sc26re/acc/3', 32), rp: await get('remap_profile'), on: await get('remap_on'), fsr: await get('gyro_fsr') };
+    const bk = { prof3: ((await bRead('sc26re/rmp/3', 3600)) || await bRead('sc26re/rmp/3', 3232)), acc3: await bRead('sc26re/acc/3', 32), rp: await get('remap_profile'), on: await get('remap_on'), fsr: await get('gyro_fsr') };
     const ev = []; const H = e => { if ((e.reportId !== 0x42 && e.reportId !== 0x45) || e.data.byteLength < 17) return; const d = e.data, v = [9, 11, 13, 15].map(o => d.getInt16(o, true)); if (v.some(x => Math.abs(x) > 30000)) ev.push([Math.round(performance.now()), v]); };
     const ds = await navigator.hid.getDevices(); let quiet = 0, err = null; const marks = [];
     try {
-      const pb = new Uint8Array(3232); pb[0] = 0xA7; pb[1] = 8; pb.set(new TextEncoder().encode('settle'), 2); await bWrite('sc26re/rmp/3', pb);
+      const pb = new Uint8Array(bk.prof3 && bk.prof3.length === 3600 ? 3600 : 3232); pb[0] = 0xA7; pb[1] = pb.length === 3600 ? 9 : 8; /* profile v9 from firmware v51.18 */ pb.set(new TextEncoder().encode('settle'), 2); await bWrite('sc26re/rmp/3', pb);
       const a = new Uint8Array(32), v = new DataView(a.buffer); v.setUint16(10, 200, true); [0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6].forEach((x, k) => a[12 + 2 * k] = x); await bWrite('sc26re/acc/3', a);
       await set('remap_profile', 3, false); await set('remap_on', 1, false); await sleep(1500);
       ds.forEach(x => x.addEventListener('inputreport', H)); await sleep(5000); quiet = ev.length;

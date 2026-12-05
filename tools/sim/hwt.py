@@ -1303,6 +1303,86 @@ def _region_deg(v):
 _sweep("set_gyro_region_deg", "gyro region %s degrees across", (20, 60, 180), _region_deg)
 
 
+# ===== exclusive diagonals (profile v9) =====
+def _dstick(side, deg_up, r, ms):
+    """a stick at deg_up (0 = up, clockwise), the way the diagonal settings count"""
+    return stick(side, 90 - deg_up, r, ms)
+
+@case("diag_dpad", "D-pad exclusive diagonals, 30 ms: second button joins the wait, no direction flashes when a diagonal ends, an empty diagonal fires nothing, unbound directions reach Steam filtered")
+def _():
+    p = Profile(); p.bind("DUP", key("w")); p.bind("DRIGHT", key("d"))
+    p.bind(78, key("1")); p.bind(79, key("2")); p.bind(81, key("4"))   # down-left (80) left empty
+    p.diag(0, on=True, delay=30)
+    def o(l, P):
+        t1 = first(l, "1")
+        need(t1 is not None and 50 + 25 <= t1 <= 50 + 45, "up-right ~30 ms after the first button (at %s)" % t1, P)
+        need(not any(K("w") in e["keys"] or K("d") in e["keys"] for e in l if e["t"] < 300), "no w / d around the first diagonal", P)
+        need(taps(l, "1") == 1 and taps(l, "2") == 1 and taps(l, "4") == 1, "each bound diagonal once", P)
+        need(taps(l, "w") == 1, "up alone once (after the up-left diagonal let go of left)", P)
+        need(not ever(l, "d"), "right never: its 10 ms alone after down-right was too short", P)
+        need(not (at(l, 1120)["btn"] & (1 << BTN["DDOWN"] | 1 << BTN["DLEFT"])) and not at(l, 1120)["keys"], "the empty down-left diagonal: nothing at all", P)
+        need(any(e["btn"] & 1 << BTN["DDOWN"] for e in l), "down (unbound) reaches Steam on its own", P)
+        need(not l[-1]["keys"] and not l[-1]["btn"], "all released", P)
+    return p, [N(50), S(10, DUP=1), S(120, DUP=1, DRIGHT=1), S(15, DUP=1), N(150),
+               S(120, DDOWN=1, DRIGHT=1), S(10, DRIGHT=1), N(150),
+               S(130, DUP=1, DLEFT=1), S(150, DUP=1), N(150),
+               S(130, DDOWN=1, DLEFT=1), N(100), S(150, DDOWN=1), N(150)], o
+
+@case("diag_dpad_modes", "D-pad diagonals: long press and toggle on diagonals, shifted diagonals with LB, delay 0")
+def _():
+    p = Profile(); p.bind("DUP", key("w"))
+    p.bind(78, key("1"), key("5"), mode=M_HOLD); p.btime(78, hold=200)
+    p.bind(80, key("3"), mode=M_TOGGLE)
+    p.diag(0, on=True, delay=0)
+    p.shift(1, BTN["LB"]); p.diag(0, on=True, delay=0, shifted=True)
+    p.bind(78, key("x"), shifted_diag=True)
+    def o(l, P):
+        need(taps(l, "1") == 1 and taps(l, "5") == 1, "short up-right: 1, long: 5", P)
+        need(taps(l, "3") == 1 and K("3") in keys_at(l, 1100) and K("3") not in keys_at(l, 1400), "down-left toggles 3 on, and off again", P)
+        need(taps(l, "x") == 1, "shifted up-right: x", P)
+        need(not ever(l, "w"), "up never fires (no lone up)", P)
+        need(not l[-1]["keys"], "all released", P)
+    return p, [N(50), S(80, DUP=1, DRIGHT=1), N(150), S(400, DUP=1, DRIGHT=1), N(150),
+               S(60, DDOWN=1, DLEFT=1), N(300), S(60, DDOWN=1, DLEFT=1), N(150),
+               S(60, LB=1), S(100, LB=1, DUP=1, DRIGHT=1), S(60, LB=1), N(150)], o
+
+@case("diag_sticks", "LS exclusive diagonals 30 deg wide; RS 70 deg wide with 60 ms delay (passing zones fire nothing)")
+def _():
+    p = Profile()
+    p.analog(0, DPAD8, dz_in=2000); p.analog(1, DPAD8, dz_in=2000)
+    for i, ks in ((0, "wsad"), (1, "ikjl")):
+        for k in range(4): p.bind(30 + 4 * i + k, key(ks[k]))
+    for k in range(4): p.bind(70 + k, key("1234"[k])); p.bind(74 + k, key("5678"[k]) if k < 1 else key("zxcv"[k]))
+    p.diag(1, on=True, width=30); p.diag(2, on=True, width=70, delay=60)
+    def o(l, P):
+        need(taps(l, "w") == 1 and taps(l, "1") == 1 and taps(l, "d") == 1, "LS: 25 deg = up, 45 = up-right, 65 = right", P)
+        need(taps(l, "3") == 1, "LS: 225 deg = down-left", P)
+        need(taps(l, "5") == 1 and not ever(l, "i") and not ever(l, "l"), "RS: 20 deg and 70 deg are the up-right (70 wide), nothing else", P)
+        need(taps(l, "k") == 1 and not ever(l, "x"), "RS: down-right only passed (30 ms < 60): not fired; down did", P)
+        need(not l[-1]["keys"], "all released", P)
+    return p, [N(50), _dstick(0, 25, 30000, 100), _dstick(0, 45, 30000, 100), _dstick(0, 65, 30000, 100), N(100),
+               _dstick(0, 225, 30000, 100), N(100),
+               _dstick(1, 20, 30000, 150), _dstick(1, 70, 30000, 150), _dstick(1, 135, 30000, 30), _dstick(1, 180, 30000, 150), N(150)], o
+
+@case("diag_pads", "trackpads: LP diagonals are its gates (touch), RP clicked, shifted LP diagonals with L4")
+def _():
+    p = Profile()
+    p.analog(2, DPAD8, dz_in=1500); p.analog(3, DPAD8, flags=AF_CLICK, dz_in=1500)
+    p.bind("LP_UP", key("w")); p.bind("LP_G1", key("1")); p.bind("LP_G0", key("4"))
+    p.bind("RP_G3", key("2")); p.bind("RP_RIGHT", key("d"))
+    p.diag(3, on=True); p.diag(4, on=True, width=60)
+    p.shift(4, BTN["L4"], mode=DPAD8, dz_in=1500); p.diag(3, on=True, shifted=True)
+    p.bind("LP_G1", key("x"), shifted_index=SHIFT_SRC.index(47))
+    def o(l, P):
+        need(taps(l, "1") == 1 and taps(l, "4") == 1 and taps(l, "w") == 1, "LP: up-right, up-left, up", P)
+        need(taps(l, "2") == 1 and not ever(l, "d"), "RP clicked at 115 deg (60 wide): down-right, not right", P)
+        need(taps(l, "x") == 1, "shifted LP up-right: x", P)
+        need(not l[-1]["keys"], "all released", P)
+    return p, [N(50), pad(0, 14000, 14000, 100), pad(0, -14000, 14000, 100), pad(0, 0, 20000, 100), N(100),
+               pad(1, 18000, -8400, 80), pad(1, 18000, -8400, 100, click=True), pad(1, 18000, -8400, 80), N(100),
+               S(60, L4=1), S(100, L4=1, LP_TOUCH=1, lpx=14000, lpy=14000), S(60, L4=1), N(150)], o
+
+
 # real Steam Input layouts (hwt_vdf.py)
 sys.modules.setdefault("hwt", sys.modules[__name__])
 import hwt_vdf
