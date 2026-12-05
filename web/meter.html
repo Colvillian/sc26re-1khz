@@ -1330,7 +1330,8 @@ let linkPc=0, linkPrev=null, linkBusy=false;
 setInterval(async()=>{
   const el=$("#linkq"), d=ctl();
   if(linkBusy) return;
-  if(!d || d.productId===0x1302){ el.hidden=true; linkPrev=null; linkPc=0; return; }
+  /* the Puck's radio only: not over the cable or Bluetooth */
+  if(!d || d.productId===0x1302 || d.productId===0x1303){ el.hidden=true; linkPrev=null; linkPc=0; return; }
   linkBusy=true;
   try{
     const b=await featRead(d,"sc26re/link"); const t=performance.now(), pc=linkPc;
