@@ -65,6 +65,8 @@ const check = (name, ok, info = '') => { total++; if (!ok) bad++; if (!ok || pro
   const tilted = await ev(() => { document.querySelector('#yawFix').checked = true; __ov.q = [1, 0, 0, 0]; __ov.recenter();
     const s = Math.sin(0.25), c = Math.cos(0.25); __ov.q = [c, s, 0, 0]; const a = __ov.q.slice(); __ov.yawStep(5); document.querySelector('#yawFix').checked = false; return [a, __ov.q]; });
   check('heading pull leaves a pitch alone', Math.abs(ang(tilted[1]) - ang(tilted[0])) < 1e-6, tilted.map(ang).join(' '));
+  /* the page draws only when something moves (1.5.x): keep the model turning while the rate is measured */
+  await ev(() => { let k = 0; window.__spin = setInterval(() => { k++; const a = 0.002 * Math.sin(k / 9); __ov.q = [Math.cos(a), Math.sin(a), 0, 0]; }, 4); });
   for (const f of [30, 60]) {
     await ev(f => { const e = document.querySelector('#fps'); e.value = f; e.dispatchEvent(new Event('input')); }, f);
     await pg.waitForTimeout(2300);
@@ -72,6 +74,7 @@ const check = (name, ok, info = '') => { total++; if (!ok) bad++; if (!ok || pro
     /* headless drawing is slow: 60 is a ceiling here */
     check(`frame rate limit ${f}`, f === 30 ? Math.abs(parseInt(t) - 30) <= 3 : parseInt(t) <= 62 && parseInt(t) >= 20, t);
   }
+  await ev(() => clearInterval(window.__spin));
   const saved = await ev(() => { const o = JSON.parse(localStorage.getItem('sc26re_overlay2') || '{}'); return [o.fps, o.sens, o.yawFix, o.popBack]; });
   check('settings are kept', saved[0] === '60' && saved[1] === '100' && saved[3] === true, JSON.stringify(saved));
   check('no page errors', errs.length === 0, errs.join(' | '));

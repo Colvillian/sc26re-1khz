@@ -54,7 +54,7 @@ const fmt = (st, s) => `overlay btn ${st.btn.toString(16)} ls ${st.ls.map(v => v
 async function visuals(pg) {
   await sleep(60); /* poseParts runs every frame */
   return pg.evaluate(() => { const o = {}; for (const [n, p] of __ov.parts) o[n] = { d: p.pivot.position.distanceTo(__ov.home(n)), rx: p.pivot.rotation.x - (n.startsWith('trigger_') ? __ov.trigPop() : 0), rz: p.pivot.rotation.z, e: p.material.emissiveIntensity, op: p.material.opacity, tilt: p.tilt };
-    for (const s of ['l', 'r']) { const f = __ov.fingers[s]; o['finger_' + s] = f ? { v: f.visible, x: f.position.x, y: f.position.y, k: f.scale.x } : null; } return o; });
+    for (const s of ['l', 'r']) { const f = __ov.fingers[s], pp = __ov.parts.get('pad_' + s); o['finger_' + s] = f ? { v: f.visible, x: f.position.x, y: f.position.y, k: f.scale.x } : null; } return o; });
 }
 const PRESS = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 14: 'view', 6: 'menu', 16: 'steam', 4: 'qam', 19: 'bumper_l', 9: 'bumper_r', 17: 'back_l4', 18: 'back_l5', 7: 'back_r4', 8: 'back_r5' };
 const DPAD = { 13: 'up', 10: 'down', 12: 'left', 11: 'right' };
@@ -112,6 +112,12 @@ async function openOverlay(br, shim, name) {
   await pg.goto(WEB + '/overlay.html#debug');
   const ok = await pg.waitForFunction(() => window.__ov && __ov.ready, null, { timeout: 60000 }).then(() => true, () => false);
   check(name + ': model loaded', ok);
+  /* these checks follow every turn of the controller with the gyro alone: no ratchet (the model turns only
+   * while the gyro mouse works), no turn back to the default position at rest and no tilt from the
+   * accelerometer (the script turns the gyro, its gravity stays put) - all on by default since 1.5.5 */
+  await pg.evaluate(() => { const r = document.getElementById('ratchet');
+    if (r) { r.value = 'always'; r.dispatchEvent(new Event('change')); }
+    for (const id of ['autoHome', 'gravity']) { const h = document.getElementById(id); if (h) { h.checked = false; h.dispatchEvent(new Event('change')); } } });
   await pg.click('#connect');
   check(name + ': native reads', await pg.waitForFunction(() => __ov.raw[0] && __ov.raw[2] - __ov.raw[1] < 300, null, { timeout: 15000 }).then(() => true, () => false));
   await sleep(400); /* the page recenters 0.3 s after connecting */
@@ -138,7 +144,7 @@ async function allInputs(pg, which, label, opts = {}) {
     check(`${label}: never shows an older state again`, back < 0, back < 0 ? '' : `showed ${seen[back - 1].toString(16)} then ${seen[back].toString(16)}`); }
   else await pg.evaluate(() => clearInterval(window.__seenT));
   if (opts.visuals) check(`${label}: each button moves / lights its part`, !wrongVis.length, wrongVis.slice(0, 3).join(' | '));
-  let wrongA = [];
+  let wrongA = []; const slant = {};
   for (const a of ANALOG) {
     await set({ ...REST, ...a });
     const [ok, st, s] = await agree(pg, which); if (!ok) { wrongA.push(fmt(st, s)); continue; }
@@ -148,7 +154,11 @@ async function allInputs(pg, which, label, opts = {}) {
     if (a.rsx !== undefined && !(Math.abs(V.stick_r.rz + k(a.rsx) * tilt) < 1e-4 && Math.abs(V.stick_r.rx + k(a.rsy) * tilt) < 1e-4)) wrongA.push(`right stick tilt ${V.stick_r.rx.toFixed(3)},${V.stick_r.rz.toFixed(3)}`);
     for (const [f, s] of [['tl', 'l'], ['tr', 'r']]) if (a[f] !== undefined && !(Math.abs(V['trigger_' + s].rx + k(a[f]) * 0.35) < 1e-4 && Math.abs(V['trigger_' + s].e - (0.3 + k(a[f]) * 0.5)) < 1e-3)) wrongA.push(`trigger ${s} swing ${V['trigger_' + s].rx.toFixed(3)}`);
     for (const [s, x, y, p] of [['l', 'lpx', 'lpy', 'lpp'], ['r', 'rpx', 'rpy', 'rpp']]) if (a[x] !== undefined) { const f = V['finger_' + s];
-      if (!(f.v && Math.sign(f.x) === Math.sign(a[x]) && Math.sign(f.y) === Math.sign(a[y]) && Math.abs(f.x / f.y - a[x] / a[y]) < 1e-3 && Math.abs(f.k - (1 + k(a[p]) * 2.7)) < 1e-3)) wrongA.push(`finger ${s} ${JSON.stringify(f)}`); }
+      /* the finger moves in the pad's own axes: turned from the input by the pad's slant, the same turn for
+       * every position on that pad (and a small one: the pads sit at less than ~35 degrees) */
+      const turn = Math.atan2(f.y, f.x) - Math.atan2(a[y], a[x]), t = Math.atan2(Math.sin(turn), Math.cos(turn));
+      slant[s] = slant[s] === undefined ? t : slant[s];
+      if (!(f.v && Math.abs(t) < 0.6 && Math.abs(t - slant[s]) < 1e-3 && Math.abs(f.k - (1 + k(a[p]) * 2.7)) < 1e-3)) wrongA.push(`finger ${s} ${JSON.stringify(f)} turn ${t.toFixed(4)} (pad ${slant[s].toFixed(4)})`); }
   }
   check(`${label}: sticks, triggers and trackpads show`, !wrongA.length, wrongA.slice(0, 3).join(' | '));
   await set(REST);
@@ -236,11 +246,11 @@ async function allInputs(pg, which, label, opts = {}) {
     await pg.keyboard.press('r'); await setCtl(pg, 'tilt', 20);
     /* level: the gyro says it tipped 40 degrees, gravity says it lies flat: it settles flat */
     await turn([[[1300, 0, 0], 500]]); await sleep(300);
-    const tipped = await pg.evaluate(() => __ov.q.slice()); await setCtl(pg, 'level', true); const t0 = Date.now();
+    const tipped = await pg.evaluate(() => __ov.q.slice()); await setCtl(pg, 'gravity', true); const t0 = Date.now();
     const up = q => Math.acos(Math.max(-1, Math.min(1, qrot(q, [0, 0, 1])[2]))) * 180 / Math.PI;
     let lv; do { await sleep(200); lv = await pg.evaluate(() => __ov.q.slice()); } while (up(lv) >= 1.5 && Date.now() - t0 < 8000);
     check('keep level: settles flat with gravity', up(tipped) > 20 && up(lv) < 1.5, `tipped ${up(tipped).toFixed(1)}°, ${up(lv).toFixed(2)}° after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-    await setCtl(pg, 'level', false); await pg.keyboard.press('r');
+    await setCtl(pg, 'gravity', false); await pg.keyboard.press('r');
     /* the mouse turns the view, a double-click puts it back; H hides the panel */
     { const mq = () => pg.evaluate(() => { const q = __ov.model.quaternion; return [q.w, q.x, q.y, q.z]; });
       await settle(pg); await sleep(100); const before = await mq();

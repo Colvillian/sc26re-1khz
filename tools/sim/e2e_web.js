@@ -105,6 +105,8 @@ const kbd = evs => evs.filter(e => e.split(' ')[1] === 'K').map(e => e.split(' '
   const fsrOn = await pg.evaluate(() => !document.getElementById('g_gyro_fsr').disabled);
   check('gyro range editable for the profile', fsrOn);
   await pg.selectOption('#g_gyro_fsr', '500');
+  /* "Put in profile" leaves "this profile uses its own gyro settings" as it is (v51.16): tick it */
+  if (!(await pg.isChecked('#gyOwn'))) await pg.check('#gyOwn');
   await pg.click('#gyApply'); await sleep(100);
   await pg.click('.view[data-v="map"]'); await sleep(200);
   await pg.click('#write');

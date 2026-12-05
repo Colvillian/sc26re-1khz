@@ -10,6 +10,7 @@
 #ifndef __packed
 #define __packed __attribute__((packed))
 #endif
+#define CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS 1 /* app/Kconfig default (sc26re_cfg.c tp_rate) */
 int64_t k_uptime_get(void);
 uint32_t k_uptime_get_32(void);
 /* the simulator's clock counts whole ms: ticks are us here */
