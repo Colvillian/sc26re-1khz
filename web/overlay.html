@@ -805,7 +805,9 @@ const BL = (() => {
         if (pad) { n = Math.max(2, Math.min(10, ab[ao + 6] | (ab[ao + 7] << 8) || 8)); list = (i === 2 ? [38, 47, 41, 49, 39, 48, 40, 46, 64, 54] : [42, 51, 45, 53, 43, 52, 44, 50, 65, 56]).slice(0, n); }
         else { const sh = (state.shift >> (2 + i)) & 1 && ab === p && ao !== AN + i * 18, d = i === 0 ? 70 : 74, L8 = [d0, d, d0 + 3, d + 1, d0 + 1, d + 2, d0 + 2, d + 3];
           n = Math.max(2, Math.min(8, ab[ANX + 12 * (sh ? 4 + 2 + i : i) + 6] || 8)); list = n === 4 ? [L8[0], L8[2], L8[4], L8[6]] : L8.slice(0, n); }
-        list.forEach((src, k) => { const a = k * 360 / n, r = rowsFor(src, .65); if (r) put(part, withIcon(r, { n: "diag", rot: a }), Math.sin(a * Math.PI / 180) * .66, Math.cos(a * Math.PI / 180) * .66); });
+        /* drawn as a dial: the dividing lines between the slices and an inner / outer circle */
+        (out[part] = out[part] || []).push({ radial: n });
+        list.forEach((src, k) => { const a = k * 360 / n, r = rowsFor(src, .65); if (r) put(part, r, Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62); });
       } else if (pad && m === 9) {
         /* 3 x 3 grid: each zone's binding in its zone, split by the profile's grid lines
            (left, right, top, bottom in 0.01 %, 0 = a third); no zone bound: the mode's name */
@@ -942,6 +944,15 @@ function drawBinds() {
     /* the small buttons close together: long names shrink (down to 55 %) so they do not run into the next one */
     const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part), maxW = small ? fs * 2.2 : pad ? fs * 3.2 : part.startsWith("stick_") ? fs * 2.2 : 0;
     for (const it of items) {
+      if (it.radial) {
+        /* the radial menu's dial (turned with a pad): a line between each two slices, inner and outer circle */
+        const n = it.radial, r0 = .3, r1 = pad ? .95 : 1.15;
+        c.lineWidth = Math.max(1.5, fs * 0.07); c.strokeStyle = col; c.globalAlpha = .55; c.shadowBlur = 0;
+        for (let k = 0; k < n; k++) { const a = (k + .5) * 2 * Math.PI / n, [x0, y0] = P(Math.sin(a) * r0, Math.cos(a) * r0), [x1, y1] = P(Math.sin(a) * r1, Math.cos(a) * r1); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); }
+        for (const rr of [r0, r1]) { c.beginPath(); for (let k = 0; k <= 48; k++) { const t = k / 48 * 2 * Math.PI, [px, py] = P(Math.cos(t) * rr, Math.sin(t) * rr); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke(); }
+        c.globalAlpha = 1;
+        continue;
+      }
       if (it.grid) {
         /* the 3 x 3 grid's lines across the pad (turned with it), thin and half see-through */
         const [gL, gR, gT, gB] = it.grid, e = .92;
