@@ -211,7 +211,7 @@ function padAngle(pp) {
   if (pp.ang !== undefined) return pp.ang;
   const pts = [], v = new THREE.Vector3();
   pp.pivot.updateWorldMatrix(true, true);
-  pp.pivot.traverse(o => { const g = o.isMesh && o.geometry && o.geometry.attributes.position; if (!g) return;
+  (pp.pivot.children[0] || pp.pivot).traverse(o => { const g = o.isMesh && o.geometry && o.geometry.attributes.position; if (!g) return;
     const step = Math.max(1, Math.floor(g.count / 4000));
     for (let i = 0; i < g.count; i += step) { v.fromBufferAttribute(g, i).applyMatrix4(o.matrixWorld); model.worldToLocal(v); pts.push([v.x, v.z]); } });
   if (pts.length < 8) return (pp.ang = 0);
@@ -508,7 +508,9 @@ function poseParts() {
     const pd = L ? st.lp : st.rp, touched = bit(L ? 25 : 21), clicked = bit(L ? 26 : 22), pp = parts.get("pad_" + s);
     if (pp) { pp.pivot.position.copy(pp.rest).addScaledVector(DOWN, (clicked ? PRESS_DEPTH * 0.5 : 0) * (pp.unit || 1)); glow("pad_" + s, clicked ? HI : touched ? TOUCH : null, clicked ? 0.6 : 0.35); }
     const f = fingers[s];
-    if (f) { f.visible = touched; f.position.set(pd[0] * padHalf * (pp && pp.unit ? pp.unit : 1), pd[1] * padHalf * (pp && pp.unit ? pp.unit : 1), 0.08 * (pp && pp.unit ? pp.unit : 1)); f.scale.setScalar(1 + pd[2] * 2.7); }
+    if (f) { const k = padHalf * (pp && pp.unit ? pp.unit : 1), a = pp ? -padAngle(pp) : 0, ca = Math.cos(a), sa = Math.sin(a);
+      /* the finger moves in the pad's own axes (the pad sits at a slant, as the labels on it) */
+      f.visible = touched; f.position.set((pd[0] * ca - pd[1] * sa) * k, (pd[0] * sa + pd[1] * ca) * k, 0.08 * (pp && pp.unit ? pp.unit : 1)); f.scale.setScalar(1 + pd[2] * 2.7); }
     const tr = parts.get("trigger_" + s);
     if (tr) { const pull = Math.max(0, L ? st.lt : st.rt), tc = bit(L ? 27 : 23); placePart(tr, "trigger_" + s, null, 0); tr.pivot.rotation.x = -pull * TRIGGER_SWING + ($("#popTrig").checked ? TRIG_POP_TURN : 0); /* popped: its face to the camera */ glow("trigger_" + s, tc ? HI : pull > 0.02 ? TOUCH : null, 0.3 + pull * 0.5); }
   }
@@ -813,6 +815,7 @@ const BL = (() => {
         let any = false;
         SRC.forEach((src, z) => { const r = rowsFor(src, .55); if (r) { any = true; put(part, r, cx[z % 3] * .78, cy[(z / 3) | 0] * .78); } });
         if (!any) put(part, txt(PAD_MODE[9]), 0, c ? .38 : 0);
+        else (out[part] = out[part] || []).push({ grid: [L, R, T, B] }); /* the zone lines on the pad */
       } else {
         const t = m === 0 ? (pad ? steam(n) : n) : m === 11 ? null : (pad ? PAD_MODE : STICK_MODE)[m] || "";
         const rows = m === 11 ? rowsFor(pad ? 64 + i - 2 : 60 + i, 1) || txt("Button") : t ? txt(t) : null;
@@ -939,6 +942,14 @@ function drawBinds() {
     /* the small buttons close together: long names shrink (down to 55 %) so they do not run into the next one */
     const small = /^(a|b|x|y|menu|view|qam)$|^dpad_/.test(part), maxW = small ? fs * 2.2 : pad ? fs * 3.2 : part.startsWith("stick_") ? fs * 2.2 : 0;
     for (const it of items) {
+      if (it.grid) {
+        /* the 3 x 3 grid's lines across the pad (turned with it), thin and half see-through */
+        const [gL, gR, gT, gB] = it.grid, e = .92;
+        c.lineWidth = Math.max(1.5, fs * 0.07); c.strokeStyle = col; c.globalAlpha = .55; c.shadowBlur = 0;
+        for (const [a, b2] of [[[gL, e], [gL, -e]], [[gR, e], [gR, -e]], [[-e, gT], [e, gT]], [[-e, gB], [e, gB]]]) { const [x0, y0] = P(a[0], a[1]), [x1, y1] = P(b2[0], b2[1]); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); }
+        c.globalAlpha = 1;
+        continue;
+      }
       if (it.ring) {
         /* the ring: a circle around the stick / pad, arrows at the top and bottom (out: away from the
          * centre, in: towards it), its binding on the ring, low, towards the middle of the controller */
