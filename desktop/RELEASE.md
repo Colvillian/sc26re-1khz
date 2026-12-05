@@ -1,8 +1,13 @@
-## SC2 Overlay 1.5.5 for Windows and Linux
+## SC2 Overlay 1.5.6 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.5: bindings on the 3D controller, ratchet, remapper as in firmware v51.16**
+**New in 1.5.6: adapters and firmware v51.17**
+- **Stock IMU (as Valve's firmware)** on the "Gyro on from power-on" card (report meter and remapper): for adapters such as the Brook Wingman, the motion sensor runs as Valve's firmware runs it from the next power-on (needs firmware v51.17; the gyro mouse does not work in this mode).
+- "Gyro on from power-on" also stores the gyro settings Steam uses (still threshold 0).
+- Report meter: the status says **Bluetooth** for a Bluetooth connection, and the Puck radio line no longer shows over Bluetooth.
+
+**From 1.5.5: bindings on the 3D controller, ratchet, remapper as in firmware v51.16**
 - **Bindings on the 3D controller:** every button, trigger, stick and trackpad shows what it does in the remapper's active profile right now (mode shift and action layer included): several actions one under the other with a small word for their kind (hold, 2×, toggle, turbo…), D-pad directions where they are, radial slices at their angles, the stick / pad click in the centre, the outer / inner ring as a circle with arrows, soft / full trigger pulls, gyro tilt around the controller. Unbound inputs and the remapper off: the Steam button's name. Settings: on / off, text size, colour.
 - **Ratchet:** the 3D controller turns only while the gyro is active (the gyro mouse, said by the controller with firmware v51.16 or worked out from its settings, or a button you pick for Steam Input) and is back at the default position at once when it stops.
 - **Back to the default position** when the controller rests, **tilt from the accelerometer** (on by default), a **see-through body** opacity slider.
@@ -57,8 +62,8 @@ A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026
 
 The Linux version was made by **Rhyn0_Rang3r**. Thank you!
 
-- **Ubuntu / Debian:** `SC2-Overlay-1.5.5.deb`. Install it with `sudo apt install ./SC2-Overlay-1.5.5.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
-- **Other distributions:** `SC2-Overlay-1.5.5.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
+- **Ubuntu / Debian:** `SC2-Overlay-1.5.6.deb`. Install it with `sudo apt install ./SC2-Overlay-1.5.6.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
+- **Other distributions:** `SC2-Overlay-1.5.6.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
 - **Wayland:** global hotkeys don't reach apps, so bind these commands to keys (the installer script does it for GNOME): `sc2-overlay --arrange`, `sc2-overlay --toggle`, `sc2-overlay --recenter`, `sc2-overlay --settings`.
 - **Arranging:** leave with the blue **Done arranging** button or a right-click.
 - **Building from source:** use `install-linux.sh` in the repository. Details are in `desktop/LINUX.md`.
