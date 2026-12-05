@@ -583,6 +583,20 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 4 + sizeof(SC26RE_RELEASE) - 1;
 		return true;
 	}
+	if(strcmp(path, "sc26re/tpinfo") == 0 && capacity >= 9)
+	{
+		/* trackpad controller firmware: status, product, version, revision */
+		uint16_t product = 0, version = 0;
+		uint32_t rev = 0;
+		int err = olympus_fw_info(&product, &version, &rev);
+
+		buf[0] = err ? 1U : 0U;
+		sys_put_le16(product, &buf[1]);
+		sys_put_le16(version, &buf[3]);
+		sys_put_le32(rev, &buf[5]);
+		*len = 9;
+		return true;
+	}
 	if(strcmp(path, "sc26re/host") == 0 && capacity >= 4)
 	{
 		sys_put_le32(valve_feature_ms_since_host_traffic(), buf);

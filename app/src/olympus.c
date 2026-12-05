@@ -680,6 +680,37 @@ int olympus_debug_read(uint32_t address, uint8_t *data, uint8_t size, bool raw)
 	return err;
 }
 
+int olympus_fw_info(uint16_t *product, uint16_t *version, uint32_t *rev)
+{
+	/* the trackpad firmware revision as Valve's firmware reads it before its "Timp" update:
+	 * 29 bytes of CustomMeas space at 0x20000808, the word at 8 without the top 4 bits
+	 * (stock 6AE90BC5 ships 0x071e2b59, 6AF5F23B ships 0x0c12fe05) */
+	uint8_t descriptor[OLYMPUS_DESCRIPTOR_SIZE];
+	uint8_t data[29];
+	int err;
+
+	if(atomic_get(&olympus_ready) == 0)
+	{
+		return -ENODEV;
+	}
+	err = olympus_read_descriptor(descriptor);
+	if(err)
+	{
+		return err;
+	}
+	*product = sys_get_le16(&descriptor[22]);
+	*version = sys_get_le16(&descriptor[24]);
+	k_mutex_lock(&olympus_io_mutex, K_FOREVER);
+	err = olympus_read_register_mode(0x20000808U, data, sizeof(data), false);
+	k_mutex_unlock(&olympus_io_mutex);
+	if(err)
+	{
+		return err;
+	}
+	*rev = sys_get_le32(&data[8]) & 0x0FFFFFFFU;
+	return 0;
+}
+
 static int olympus_check_descriptor(void)
 {
 	uint8_t descriptor[OLYMPUS_DESCRIPTOR_SIZE];

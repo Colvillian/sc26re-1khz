@@ -138,6 +138,8 @@ static const struct ibex_setting_entry setting_entries[IBEX_SETTING_COUNT] = {
 	 * pull the aim back; Valve's firmware keeps the value Steam set, so a host without Steam got 0 too) */
 	[85] = OFW_SETTING_ENTRY(0, 0, 200, "imu_gyro_threshold", NULL),
 	[86] = UNKNOWN_SETTING_ENTRY(0, 0, 1, "unknown_86", NULL),
+	[87] = UNKNOWN_SETTING_ENTRY(-1, -1, 100, "unknown_87", NULL), /* new in Valve 6AF5F23B, not used by its code yet */
+	[88] = UNKNOWN_SETTING_ENTRY(-1, -1, 100, "unknown_88", NULL), /* new in Valve 6AF5F23B, not used by its code yet */
 };
 
 static int16_t setting_values[IBEX_SETTING_COUNT];
