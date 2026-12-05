@@ -33,6 +33,25 @@
 #include "rgbw_led.h"
 #include "puck_interface.h"
 #include "battery.h"
+#include <stdlib.h>
+#ifdef CONFIG_SC26RE_DIAG
+/* sc26re/stacks/<n>: the n-th thread of k_thread_foreach */
+struct stk_q
+{
+	int want, at;
+	const struct k_thread *t;
+};
+
+static void stack_pick(const struct k_thread *t, void *arg)
+{
+	struct stk_q *q = arg;
+
+	if(q->at++ == q->want)
+	{
+		q->t = t;
+	}
+}
+#endif
 
 /* Report meter: stick/grip capacitive thresholds (live via STAGE, saved via COMMIT). */
 #ifndef SC26RE_RELEASE
@@ -673,6 +692,25 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 	}
 #ifdef CONFIG_SC26RE_DIAG
 	/* counters for our own tests: test builds only, never in a release */
+	if(strncmp(path, "sc26re/stacks/", 14) == 0 && capacity >= 12)
+	{
+		/* thread n's stack: start, size, bytes never used (CONFIG_INIT_STACKS); empty past the last */
+		struct stk_q q = { atoi(path + 14), 0, NULL };
+		size_t unused = 0;
+
+		k_thread_foreach_unlocked((k_thread_user_cb_t)stack_pick, &q);
+		if(q.t == NULL)
+		{
+			*len = 0;
+			return true;
+		}
+		(void)k_thread_stack_space_get(q.t, &unused);
+		sys_put_le32((uint32_t)q.t->stack_info.start, &buf[0]);
+		sys_put_le32((uint32_t)q.t->stack_info.size, &buf[4]);
+		sys_put_le32((uint32_t)unused, &buf[8]);
+		*len = 12;
+		return true;
+	}
 	if(strcmp(path, "sc26re/bledbg") == 0 && capacity >= 32)
 	{
 		/* Bluetooth pairing: chord seen at start, window open, identity, last failure reason,
