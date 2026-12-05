@@ -789,11 +789,18 @@ const BL = (() => {
   function compute() {
     const out = {}, on = remapOn === 1 && loaded && ok(prof[state.prof]), p = prof[state.prof], block = on && (p[17] & 1);
     const steam = n => block ? "" : n, put = (part, rows, dx = 0, dy = 0) => { if (rows && rows.length) (out[part] = out[part] || []).push({ rows, dx, dy }); };
+    /* a binding inside its zone of a dial / grid: drawn between the lines, sized to fit, never pushed out.
+     * zone: { a, w } = the slice at angle a (0 = up, clockwise), w degrees wide, between the dial's circles
+     * (r0 / r1 when not the part's own dial); { x, y, w, h } = a grid cell */
+    const putZ = (part, rows, zone) => { if (rows && rows.length) (out[part] = out[part] || []).push({ rows, dx: 0, dy: 0, zone }); };
+    const dpL = (state.shift >> 1) & 1 && p && p[SH + 20] ? 1 : 0, dpEx = on && dgOn(p, 0, dpL);
     /* mode shift buttons: the shift icon and the groups they shift, over their own binding */
     const shiftOf = {};
     if (on) for (let g = 0; g < 8; g++) { const v = p[SH + g * 20], part = v === 31 ? "trigger_l" : v === 32 ? "trigger_r" : v ? BITPART[v - 1] : null; if (part) (shiftOf[part] = shiftOf[part] || []).push(GRPNAME[g]); }
     const shRow = part => shiftOf[part] ? [{ ic: ["shift"], t: shiftOf[part].join(" "), s: .55 }] : [];
-    for (const [part, [s, n]] of Object.entries(BTN)) put(part, on ? [...shRow(part), ...(rowsFor(s, 1) || txt(steam(n)))] : txt(n));
+    for (const [part, [s, n]] of Object.entries(BTN)) {
+      if (dpEx && part.startsWith("dpad_") && !shiftOf[part]) continue; /* in the D-pad's dial, below */
+      put(part, on ? [...shRow(part), ...(rowsFor(s, 1) || txt(steam(n)))] : txt(n)); }
     for (const [part, s1, s2, n] of [["trigger_l", 58, 27, "LT"], ["trigger_r", 59, 23, "RT"]]) {
       if (!on) { put(part, txt(n)); continue; }
       const soft = withIcon(rowsFor(s1, .85), "soft"), full = withIcon(rowsFor(s2, .85), "full");
@@ -808,13 +815,16 @@ const BL = (() => {
         /* D-pad 4 / 8-way: each direction where it is; 8-way: diagonal arrows between them. Exclusive diagonals:
          * each diagonal's own binding at 45 degrees (an empty one shows nothing) and a dial of the 8 zones */
         const dL = ab !== p ? 0 : ao !== AN + i * 18 ? 1 : 0, ex = m === 2 && dgOn(ab, i + 1, dL);
-        for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) put(part, rowsFor(d0 + j, .8), dx, dy);
         if (ex) {
-          (out[part] = out[part] || []).push({ xdial: Math.max(10, Math.min(80, ab[DIAG + 4 * (5 * dL + i + 1) + 1] || 45)) });
+          /* each direction and diagonal inside its zone of the dial */
+          const w = Math.max(10, Math.min(80, ab[DIAG + 4 * (5 * dL + i + 1) + 1] || 45));
+          (out[part] = out[part] || []).push({ xdial: w });
           const ds = i === 0 ? [70, 71, 72, 73] : i === 1 ? [74, 75, 76, 77] : i === 2 ? [47, 49, 48, 46] : [51, 53, 52, 50];
-          ds.forEach((src, k) => { const a = (45 + 90 * k) * Math.PI / 180, r = rowsFor(src, .65); if (r) put(part, r, Math.sin(a) * .62, Math.cos(a) * .62); });
+          [[0, 0], [3, 90], [1, 180], [2, 270]].forEach(([j, a]) => putZ(part, rowsFor(d0 + j, .8), { a, w: 90 - w }));
+          ds.forEach((src, k) => putZ(part, rowsFor(src, .65), { a: 45 + 90 * k, w }));
         }
-        else if (m === 2) for (const a of [45, 135, 225, 315]) put(part, [{ ic: [{ n: "diag", rot: a }], t: "", s: .5 }], Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62);
+        else { for (const [j, dx, dy] of [[0, 0, .62], [1, 0, -.62], [2, -.62, 0], [3, .62, 0]]) put(part, rowsFor(d0 + j, .8), dx, dy);
+          if (m === 2) for (const a of [45, 135, 225, 315]) put(part, [{ ic: [{ n: "diag", rot: a }], t: "", s: .5 }], Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62); }
       } else if (m === 10) {
         /* radial menu: each slice at its angle (0 = up, clockwise) with an arrow that way */
         let list, n;
@@ -823,15 +833,17 @@ const BL = (() => {
           n = Math.max(2, Math.min(8, ab[ANX + 12 * (sh ? 4 + 2 + i : i) + 6] || 8)); list = n === 4 ? [L8[0], L8[2], L8[4], L8[6]] : L8.slice(0, n); }
         /* drawn as a dial: the dividing lines between the slices and an inner / outer circle */
         (out[part] = out[part] || []).push({ radial: n });
-        list.forEach((src, k) => { const a = k * 360 / n, r = rowsFor(src, .65); if (r) put(part, r, Math.sin(a * Math.PI / 180) * .62, Math.cos(a * Math.PI / 180) * .62); });
+        list.forEach((src, k) => putZ(part, rowsFor(src, .65), { a: k * 360 / n, w: 360 / n }));
       } else if (pad && m === 9) {
         /* 3 x 3 grid: each zone's binding in its zone, split by the profile's grid lines
            (left, right, top, bottom in 0.01 %, 0 = a third); no zone bound: the mode's name */
         const SRC = i === 2 ? [46, 38, 47, 40, 64, 41, 48, 39, 49] : [50, 42, 51, 44, 65, 45, 52, 43, 53];
         const gl = k => { const o = 22 + (i - 2) * 8 + k * 2, v = (ab[o] | (ab[o + 1] << 8)) << 16 >> 16; return v ? v / 10000 : [-1 / 3, 1 / 3, 1 / 3, -1 / 3][k]; };
-        const L = gl(0), R = gl(1), T = gl(2), B = gl(3), cx = [(-1 + L) / 2, (L + R) / 2, (R + 1) / 2], cy = [(1 + T) / 2, (T + B) / 2, (B - 1) / 2];
+        /* the cells as the lines are drawn (they end at +-0.92 of the pad) */
+        const L = gl(0), R = gl(1), T = gl(2), B = gl(3), e = .92, xs = [-e, L, R, e], ys = [e, T, B, -e];
         let any = false;
-        SRC.forEach((src, z) => { const r = rowsFor(src, .55); if (r) { any = true; put(part, r, cx[z % 3] * .78, cy[(z / 3) | 0] * .78); } });
+        SRC.forEach((src, z) => { const r = rowsFor(src, .55), c0 = z % 3, r0 = (z / 3) | 0;
+          if (r) { any = true; putZ(part, r, { x: (xs[c0] + xs[c0 + 1]) / 2, y: (ys[r0] + ys[r0 + 1]) / 2, w: Math.abs(xs[c0 + 1] - xs[c0]), h: Math.abs(ys[r0] - ys[r0 + 1]) }); } });
         if (!any) put(part, txt(PAD_MODE[9]), 0, c ? .38 : 0);
         else (out[part] = out[part] || []).push({ grid: [L, R, T, B] }); /* the zone lines on the pad */
       } else {
@@ -847,10 +859,10 @@ const BL = (() => {
     }
     /* physical D-pad with exclusive diagonals (v9): the diagonals' bindings in the corners between the arms
      * (an empty one shows nothing) and a dial of the 8 zones around the cross */
-    if (on) { const L = (state.shift >> 1) & 1 && p[SH + 20] ? 1 : 0;
-      if (dgOn(p, 0, L)) { const it = [{ xdial: 45 }];
-        [78, 79, 80, 81].forEach((s, k) => { const a = (45 + 90 * k) * Math.PI / 180, r = rowsFor(s, .8); if (r) it.push({ rows: r, dx: Math.sin(a) * 1.41, dy: Math.cos(a) * 1.41 }); });
-        out.__dpad = it; } }
+    if (dpEx) { const it = [{ xdial: 45 }], Z = (rows, a) => { if (rows) it.push({ rows, dx: 0, dy: 0, zone: { a, w: 45, r0: .55, r1: 2.25 } }); };
+      for (const [part, [s, n]] of Object.entries(BTN)) if (part.startsWith("dpad_") && !shiftOf[part]) Z(rowsFor(s, .8) || txt(steam(n), .8), { dpad_up: 0, dpad_right: 90, dpad_down: 180, dpad_left: 270 }[part]);
+      [78, 79, 80, 81].forEach((s, k) => Z(rowsFor(s, .8), 45 + 90 * k));
+      out.__dpad = it; }
     /* gyro tilt: around the whole controller, forward at the top */
     if (on) for (const [s, side, rot] of [[66, "f", 0], [67, "b", 180], [68, "l", 270], [69, "r", 90]]) { const r = withIcon(rowsFor(s, .7), { n: "tilt", rot }); if (r) (out["__tilt_" + side] = []).push({ rows: r, dx: 0, dy: 0 }); }
     return out;
@@ -920,10 +932,13 @@ function unclutter(list, lim) {
       const a = list[i], b = list[j], pad = 2;
       const ox = (a.w + b.w) / 2 + pad - Math.abs(a.x - b.x), oy = (a.h + b.h) / 2 + pad - Math.abs(a.y - b.y);
       if (ox <= 0 || oy <= 0) continue;
+      if (a.fixed && b.fixed) continue; /* two labels in their zones: each stays in its own */
       moved = true;
-      if (ox < oy) { const d = (a.x < b.x ? -1 : 1) * ox / 2; a.x += d; b.x -= d; } else { const d = (a.y < b.y ? -1 : 1) * oy / 2; a.y += d; b.y -= d; }
+      /* a label in a zone stays; the other one moves the whole way */
+      const ka = a.fixed ? 0 : b.fixed ? 1 : .5, kb = 1 - ka;
+      if (ox < oy) { const d = (a.x < b.x ? -1 : 1) * ox; a.x += d * ka; b.x -= d * kb; } else { const d = (a.y < b.y ? -1 : 1) * oy; a.y += d * ka; b.y -= d * kb; }
     }
-    for (const a of list) { a.x = a.x0 + Math.max(-lim, Math.min(lim, a.x - a.x0)); a.y = a.y0 + Math.max(-lim, Math.min(lim, a.y - a.y0)); }
+    for (const a of list) { if (a.fixed) { a.x = a.x0; a.y = a.y0; continue; } a.x = a.x0 + Math.max(-lim, Math.min(lim, a.x - a.x0)); a.y = a.y0 + Math.max(-lim, Math.min(lim, a.y - a.y0)); }
     if (!moved) break;
   }
 }
@@ -945,7 +960,15 @@ function drawBinds() {
   const face = new THREE.Vector3(0, 1, 0).applyQuaternion(model.quaternion);
   const ex = new THREE.Vector3(1, 0, 0).applyQuaternion(model.quaternion), ey = new THREE.Vector3(0, 0, -1).applyQuaternion(model.quaternion);
   const scr = w => { const v = w.clone().project(camera); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H, v.z]; };
-  const blocks = [], add = (rows, x, y, maxW, align = 0) => { const B = layBlock(c, rows, fs, maxW); if (!B.h) return; const cx = x + align * B.w / 2; blocks.push({ B, x: cx, y, x0: cx, y0: y, w: B.w, h: B.h }); };
+  const blocks = [], add = (rows, x, y, maxW, align = 0, maxH = 0) => { let B = layBlock(c, rows, fs, maxW); if (!B.h) return;
+    /* a label in a zone: smaller until it fits the zone's height too (not below 55 %), and it stays put */
+    if (maxH && B.h > maxH) B = layBlock(c, rows, fs * Math.max(.55, maxH / B.h), maxW);
+    const cx = x + align * B.w / 2; blocks.push({ B, x: cx, y, x0: cx, y0: y, w: B.w, h: B.h, fixed: !!maxH }); };
+  /* a binding inside its zone (see putZ): P = the part's coordinates, d0 / d1 = its dial's circles */
+  const addZ = (it, P, d0, d1) => { const z = it.zone, [ox, oy] = P(0, 0), [ux, uy] = P(1, 0), u = Math.hypot(ux - ox, uy - oy);
+    if (z.a === undefined) { const [x, y] = P(z.x, z.y); add(it.rows, x, y, u * z.w * .9, 0, u * z.h * .85); return; }
+    const r0 = z.r0 ?? d0, r1 = z.r1 ?? d1, rm = (r0 + r1) / 2, a = z.a * Math.PI / 180, [x, y] = P(Math.sin(a) * rm, Math.cos(a) * rm);
+    add(it.rows, x, y, u * Math.min(2 * rm * Math.sin(Math.min(z.w, 179) * Math.PI / 360), 2 * rm) * .85, 0, u * (r1 - r0) * .8); };
   for (const [part, items] of Object.entries(L)) {
     if (part.startsWith("__tilt_")) {
       const b = modelBox(), side = part.slice(7), cz = (b.min.z + b.max.z) / 2, cx = (b.min.x + b.max.x) / 2;
@@ -964,6 +987,7 @@ function drawBinds() {
       const P = (dx, dy) => scr(cc.clone().addScaledVector(ex, dx * d).addScaledVector(ey, dy * d));
       for (const it of items) {
         if (it.xdial) { xdial(c, P, it.xdial, .55, 2.25, col, fs); continue; }
+        if (it.zone) { addZ(it, P, .55, 2.25); continue; }
         const [x, y] = P(it.dx, it.dy); add(it.rows, x, y, fs * 2.2);
       }
       continue;
@@ -1016,6 +1040,7 @@ function drawBinds() {
         add(it.rows, tx, ty, 0, lft ? 1 : -1);
         continue;
       }
+      if (it.zone) { addZ(it, P, .3, pad ? .95 : 1.15); continue; }
       const [x, y] = P(it.dx, it.dy);
       add(it.rows, x, y, it.dx || it.dy ? maxW * 0.8 : maxW);
     }
@@ -1168,7 +1193,7 @@ new ResizeObserver(() => { ovDirty = true; }).observe(view);
 
 requestAnimationFrame(frame);
 /* test hook (#debug): turn the controller from the console / a test */
-if (location.hash === "#debug") window.__ov = { st, home(n) { const p = parts.get(n), pop = popOf(n), h = p.rest.clone(); if (pop) h.addScaledVector(pop, p.unit || 1); return h; },
+if (location.hash === "#debug") window.__ov = { st, unclutter, home(n) { const p = parts.get(n), pop = popOf(n), h = p.rest.clone(); if (pop) h.addScaledVector(pop, p.unit || 1); return h; },
   trigPop: () => ($("#popTrig").checked ? TRIG_POP_TURN : 0), setDrag(ax, ay, az, w) { drag.set(ax, ay, az, w); }, parts, gyroStep, yawStep, levelStep, recenter, fingers, model, get ready() { return ready; },
   get raw() { return [rawOk, rawFresh, performance.now(), rawN, rawStale]; }, get natCount() { return natCount; }, get lastTs() { return lastTs; }, get src() { return $("#src").value; }, get q() { return q; }, set q(v) { q = v; }, get qRef() { return qRef; } };
 </script>

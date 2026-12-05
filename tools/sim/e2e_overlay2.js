@@ -75,6 +75,23 @@ const check = (name, ok, info = '') => { total++; if (!ok) bad++; if (!ok || pro
     check(`frame rate limit ${f}`, f === 30 ? Math.abs(parseInt(t) - 30) <= 3 : parseInt(t) <= 62 && parseInt(t) >= 20, t);
   }
   await ev(() => clearInterval(window.__spin));
+  /* bindings in a radial menu, a 3 x 3 grid and exclusive diagonals sit inside their zones (between the lines):
+   * every one carries its zone, and a label in a zone is never pushed out of it by its neighbours */
+  { const z = await ev(() => { const p = new Uint8Array(3600); p[0] = 0xA7; p[1] = 9; const B = (s, k) => { p[488 + 14 * s + 1] = k; };
+      p[256 + 2 * 18] = 9; [46, 38, 47, 40, 64, 41, 48, 39, 49].forEach((s, k) => B(s, 0x3A + k));
+      p[256 + 3 * 18] = 10; p[256 + 3 * 18 + 6] = 8; [42, 51, 45, 53, 43, 52, 44, 50].forEach((s, k) => B(s, 0x1E + k));
+      p[256 + 18] = 2; [34, 35, 36, 37].forEach((s, k) => B(s, 0x04 + k)); p[2800 + 14 * (74 - 66) + 1] = 0x14; p[3552 + 8] = 1; p[3552 + 9] = 30;
+      p[3552] = 1; B(13, 0x1A); p[3232 + 1] = 0x1E;
+      __binds.forced = true; __binds.set({ prof: 0, layer: -1, shift: 0 }, [p, null, null, null], 1); const L = __binds.labels, Z = n => (L[n] || []).filter(i => i.zone);
+      const a = [], b0 = [{ x: 0, y: 0, x0: 0, y0: 0, w: 40, h: 20, fixed: true }, { x: 5, y: 0, x0: 5, y0: 0, w: 40, h: 20, fixed: true }, { x: 2, y: 3, x0: 2, y0: 3, w: 40, h: 20 }];
+      __ov.unclutter(b0, 30);
+      return { grid: Z('pad_l').length, radial: Z('pad_r').map(i => i.zone.a + '/' + i.zone.w).join(), stick: Z('stick_r').map(i => i.zone.a + '/' + i.zone.w).join(),
+        dpad: (L.__dpad || []).filter(i => i.zone).map(i => i.zone.a).sort((x, y) => x - y).join(), arm: !!L.dpad_up, fixed: [b0[0].x, b0[1].x].join(), freeMoved: Math.abs(b0[2].y - 3) > 5 || Math.abs(b0[2].x - 2) > 5 }; });
+    check('grid: each bound cell in its zone', z.grid === 9, z.grid);
+    check('radial: each slice at its angle, as wide as the slice', z.radial === '0/45,45/45,90/45,135/45,180/45,225/45,270/45,315/45', z.radial);
+    check('stick exclusive diagonals: directions 60 wide, the bound diagonal 30 wide', z.stick === '0/60,90/60,180/60,270/60,45/30', z.stick);
+    check('D-pad exclusive: its directions and bound diagonal in the dial, not on the arms', z.dpad === '0,45,90,180,270' && !z.arm, z.dpad + ' arm ' + z.arm);
+    check('labels in zones stay put, the others move away from them', z.fixed === '0,5' && z.freeMoved, JSON.stringify(z)); }
   const saved = await ev(() => { const o = JSON.parse(localStorage.getItem('sc26re_overlay2') || '{}'); return [o.fps, o.sens, o.yawFix, o.popBack]; });
   check('settings are kept', saved[0] === '60' && saved[1] === '100' && saved[3] === true, JSON.stringify(saved));
   check('no page errors', errs.length === 0, errs.join(' | '));
