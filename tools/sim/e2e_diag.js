@@ -26,7 +26,7 @@ const keysNow = async () => { const ev = (await get('/events')).filter(e => e.sp
   const [dfl, dd] = await pg.evaluate(() => [prof[cur][DIAG], prof[cur][DIAG + 2]]);
   check('turned on with the D-pad default delay 100 ms', dfl === 1 && dd === 100, dfl + ' ' + dd);
   check('the D-pad has no width slider', !(await pg.$('#dgw')) && !!(await pg.$('#dgd')));
-  check('the D-pad delay goes to 200 ms', await pg.$eval('#dgd', e => +e.max) === 200);
+  check('the delay goes to 255 ms', await pg.$eval('#dgd', e => +e.max) === 255);
   const subs = await pg.$$eval('#dlg [data-sub]', x => x.map(e => +e.dataset.sub));
   check('its bindings list the 4 diagonals', [78, 79, 80, 81].every(s => subs.includes(s)), subs.join());
   await pg.click('#dlg [data-sub="78"]');
@@ -51,7 +51,7 @@ const keysNow = async () => { const ev = (await get('/events')).filter(e => e.sp
   await pg.selectOption('#amode', '2');
   await pg.check('#dgon');
   const [sw, sd] = await pg.evaluate(() => [prof[cur][DIAG + 4 * 2 + 1], prof[cur][DIAG + 4 * 2 + 2]]);
-  check('stick: width 45, delay 0 when turned on', sw === 45 && sd === 0, sw + ' ' + sd);
+  check('stick: width 45, delay 100 when turned on', sw === 45 && sd === 100, sw + ' ' + sd);
   const lines0 = await pg.$eval('#dgdial svg', e => e.dataset.w);
   await pg.fill('#dgw_n', '30'); await pg.press('#dgw_n', 'Enter'); await pg.dispatchEvent('#dgw_n', 'change');
   const [sw2, lines1] = await pg.evaluate(() => [prof[cur][DIAG + 4 * 2 + 1], document.querySelector('#dgdial svg').dataset.w]);
