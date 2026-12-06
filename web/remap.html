@@ -628,7 +628,7 @@ function diagHtml(k,L){ const b=prof[cur], o=dgOffL(k,L), on=!!(b[o]&1);
   let h=`<div class="row2"><label>Diagonals</label><label class="note"><input type="checkbox" id="dgon"${on?" checked":""}> exclusive diagonals — each diagonal is an input of its own and presses neither direction</label><small>needs firmware v51.18 or newer</small></div>`;
   if(!on) return h;
   if(k) h+=slider("dgw",b[o+1]||45,10,80,1,"Diagonal width","°","the angle of each diagonal zone; 45 = all eight zones the same");
-  h+=slider("dgd",b[o+2],0,100,1,"Delay","ms",k?"a new zone takes over once the "+(k<3?"stick":"finger")+" has stayed in it this long (0 = at once); back to the centre is always at once":"a diagonal waits this long for its second button; letting go of a diagonal never shows the direction left over");
+  h+=slider("dgd",b[o+2],0,k?100:200,1,"Delay","ms",k?"a new zone takes over once the "+(k<3?"stick":"finger")+" has stayed in it this long (0 = at once); back to the centre is always at once":"a diagonal waits this long for its second button; letting go of a diagonal never shows the direction left over");
   if(k) h+=`<div class="row2"><label>Zones</label><span id="dgdial">${diagDial(k,L)}</span><small>orange = diagonals; the dot is the ${k<3?"stick":"finger"} as it is now (before rotation / invert)</small></div>`;
   return h+`<p class="note wrap">Bind the diagonals with the directions below. A diagonal without a binding still takes its zone and does nothing.${k>=3?" On a trackpad the diagonals are its gate inputs (top-right, bottom-right, bottom-left, top-left).":""}</p>`; }
 function diagDial(k,L){ const b=prof[cur], o=dgOffL(k,L), w=Math.max(10,Math.min(80,b[o+1]||45)), an=DG_AN[k], ao=aOffL(an,L);
@@ -643,7 +643,7 @@ function diagZone(x,y,dz,w){ if(x*x+y*y<dz*dz) return 0; let a=Math.atan2(x,y)*1
   for(let k=0;k<4;k++) if(Math.abs(a-(45+90*k))<w/2) return 2+2*k; return 1+2*(Math.floor((a+45)/90)&3); }
 function diagWire(k,L){ const b=prof[cur], o=dgOffL(k,L);
   if($("#dgon")) $("#dgon").onchange=e=>{ b[o]=(b[o]&~1)|(e.target.checked?1:0);
-    if(e.target.checked&&!b[o+3]){ b[o+1]=k?45:0; b[o+2]=k?0:30; b[o+3]=1; } /* first time on: D-pad 30 ms, sticks / pads 0 ms */
+    if(e.target.checked&&!b[o+3]){ b[o+1]=k?45:0; b[o+2]=k?0:100; b[o+3]=1; } /* first time on: D-pad 100 ms (tried on the pad), sticks / pads 0 ms */
     setDirty(); render(); };
   wireSl("dgw",v=>{ b[o+1]=Math.round(v); const d=$("#dgdial"); if(d) d.innerHTML=diagDial(k,L); });
   wireSl("dgd",v=>{ b[o+2]=Math.round(v); }); }

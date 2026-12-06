@@ -24,8 +24,9 @@ const keysNow = async () => { const ev = (await get('/events')).filter(e => e.sp
   check('the switch is offered in 8-way', !!(await pg.$('#dgon')));
   await pg.check('#dgon');
   const [dfl, dd] = await pg.evaluate(() => [prof[cur][DIAG], prof[cur][DIAG + 2]]);
-  check('turned on with the D-pad default delay 30 ms', dfl === 1 && dd === 30, dfl + ' ' + dd);
+  check('turned on with the D-pad default delay 100 ms', dfl === 1 && dd === 100, dfl + ' ' + dd);
   check('the D-pad has no width slider', !(await pg.$('#dgw')) && !!(await pg.$('#dgd')));
+  check('the D-pad delay goes to 200 ms', await pg.$eval('#dgd', e => +e.max) === 200);
   const subs = await pg.$$eval('#dlg [data-sub]', x => x.map(e => +e.dataset.sub));
   check('its bindings list the 4 diagonals', [78, 79, 80, 81].every(s => subs.includes(s)), subs.join());
   await pg.click('#dlg [data-sub="78"]');
@@ -70,7 +71,7 @@ const keysNow = async () => { const ev = (await get('/events')).filter(e => e.sp
   // ---- shifted D-pad (LB): exclusive, its own up-right -> 3
   await pg.click('#v_map [data-s="dp"]');
   await pg.selectOption('#shb', { label: 'LB' });
-  check('a new D-pad shift copies the diagonal settings', await pg.evaluate(() => prof[cur][DIAG + 20] === 1 && prof[cur][DIAG + 22] === 30));
+  check('a new D-pad shift copies the diagonal settings', await pg.evaluate(() => prof[cur][DIAG + 20] === 1 && prof[cur][DIAG + 22] === 100));
   await pg.click('#dlg [data-sub="78"]');
   await pg.selectOption('#dlg [data-gi="0:0"]', String(0x20));
   const [n78, s78] = await pg.evaluate(() => [prof[cur][DPDIAG + 1], prof[cur][SDIAG + 1]]);

@@ -93,6 +93,19 @@ def dpad_all_four_diagonals():
         assert held(s) == {DIAG_KEYS[k]}, (pair, held(s))
 
 
+def dpad_long_delays():
+    # 100 ms (the default, tried on the pad) and 200 ms (the slider's end): same rules, longer wait
+    for delay in (100, 200):
+        s = sim_with(dpad_profile(delay=delay))
+        s.press('DUP'); s.run(delay // 2)
+        s.press('DRIGHT'); ev = s.run(delay // 2 - 5)
+        assert held(s) == set() and not ev.kbd(), (delay, ev.kbd())
+        s.run(10)
+        assert held(s) == {K1}, (delay, held(s))
+        s.release('DRIGHT'); ev = s.run(delay - 10); s.release('DUP'); ev += s.run(20)
+        assert W not in set(sum(ev.kbd(), ())) and held(s) == set(), (delay, ev.kbd())
+
+
 def dpad_delay_zero_acts_at_once():
     s = sim_with(dpad_profile(delay=0))
     s.press('DUP'); s.run(1)
