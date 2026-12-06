@@ -18,16 +18,34 @@ SRC = dict(BTN, LS_UP=30, LS_DOWN=31, LS_LEFT=32, LS_RIGHT=33, RS_UP=34, RS_DOWN
            GYRO_UP=66, GYRO_DOWN=67, GYRO_LEFT=68, GYRO_RIGHT=69,
            LS_UR=70, LS_DR=71, LS_DL=72, LS_UL=73, RS_UR=74, RS_DR=75, RS_DL=76, RS_UL=77,
            DP_UR=78, DP_DR=79, DP_DL=80, DP_UL=81)
+def v10_step(b):
+    """v9 -> v10 as remap.c upgrade(): v10 area empty, mode haptic levels only where they played before
+    (sticks: mouse, scroll, radial; pads: 4 / 8-way, mouse, gates, grid, radial), no where bits, btime flags
+    and anx flags without the v10 bits"""
+    b = bytearray(b) + bytearray(3752 - len(b)) if len(b) < 3752 else bytearray(b)
+    b[3600:3752] = bytes(152); b[1] = 10
+    def mh(o, pad):
+        m = b[o]
+        used = m in ((1, 2, 3, 5, 9, 10) if pad else (3, 4, 10))
+        b[o + 8] = (b[o + 8] & 3) if used else 0
+    for i in range(4): mh(256 + 18 * i, i >= 2)
+    for g in range(8): mh(328 + 20 * g + 2, g in (4, 5))
+    for k in range(12): b[2968 + 12 * k + 7] &= 1
+    for o, n in ((2056, 124), (3200, 4), (3456, 4), (3480, 12)):
+        for k in range(n): b[o + 6 * k + 5] &= 3
+    return bytes(b)
+
 def v9_of(d):
-    """a v6 (2056 bytes), v7 (3144) or v8 (3232) profile as the firmware and the page upgrade it: v7 area empty
-    for v6, v9 area (exclusive diagonals) empty for all of them,
-    the v8 shifted clicks (L3, R3, LP_CLICK, RP_CLICK) copies of the normal ones with their timing"""
+    """a v6 (2056 bytes), v7 (3144), v8 (3232) or v9 (3600) profile as the firmware and the page upgrade it
+    (to v10): v7 area empty for v6, v9 area (exclusive diagonals) empty up to v8, the v8 shifted clicks
+    (L3, R3, LP_CLICK, RP_CLICK) copies of the normal ones with their timing, then v10_step"""
+    if d[1] == 9 and len(d) >= 3600: return v10_step(d[:3600])
     b = bytearray(3600); b[:min(len(d), 3232)] = d[:3232]; b[1] = 9
-    if d[1] == 8 and len(d) >= 3232: return bytes(b)
+    if d[1] == 8 and len(d) >= 3232: return v10_step(b)
     for k, src in enumerate((15, 5, 26, 22)):
         b[3144 + 14 * k:3158 + 14 * k] = b[488 + 14 * src:502 + 14 * src]
         b[3200 + 6 * k:3206 + 6 * k] = b[2056 + 6 * src:2062 + 6 * src]
-    return bytes(b)
+    return v10_step(b)
 # keyboard usages
 def key(c):
     if len(c) == 1 and c.isalpha(): return 0x04 + ord(c.lower()) - ord('a')
@@ -46,17 +64,20 @@ PF_BLOCK, PF_GYRO, PF_GYRO_ON = 1, 2, 4
 
 
 class Profile:
-    SIZE = 3600
+    SIZE = 3752
     SCLICK, SCLICK_BT = 3144, 3200      # v8: shifted clicks of LS, RS, LP, RP (sources 15, 5, 26, 22) x14, timing x6
     # v9: exclusive diagonals - D-pad diagonal bindings (sources 78..81) x14, shifted diagonals (D-pad 0..3,
     # LS 4..7, RS 8..11) x14, their timing x6, settings [normal, shifted][D-pad, LS, RS, LP, RP] x4
     DPDIAG, SDIAG, DPDIAG_BT, SDIAG_BT, DIAG = 3232, 3288, 3456, 3480, 3552
+    # v10: haptics - per binding long / double press levels (hapx, binding order bind, sbind, xbind, sclick,
+    # dpdiag, sdiag), trigger / gyro / D-pad mode haptics (level | where << 2)
+    HAPX, TRIG_HAP, GYRO_HAP, DPAD_HAP = 3600, 3744, 3746, 3747
     EXT = 2056                      # v7 area: bt[124] x6, xbind[12] x14, anx[12] x12, gyx 16, trig_curve, screen
     BT, XBIND, ANX, GYX, TCURVE, SCREEN = 2056, 2800, 2968, 3112, 3128, 3132
 
     def __init__(self, name="test"):
         self.b = bytearray(self.SIZE)
-        self.b[0], self.b[1] = 0xA7, 9
+        self.b[0], self.b[1] = 0xA7, 10
         self.b[2:2 + len(name)] = name.encode()
 
     def u8(self, o, v): self.b[o] = v & 255
@@ -80,18 +101,36 @@ class Profile:
                          ring, anti, press)
 
     def btime(self, src, hold=0, dbl=0, turbo=0, dstart=0, dend=0, interrupt=False, shifted_index=None,
-              shifted_diag=False):
+              shifted_diag=False, hap_when=0, hap_where=0, keep=False, shifted_click=False):
+        # v10: hap_when 0 pressed, 1 let go, 2 both; hap_where 0 as the source, 1 left pad, 2 right pad, 3 both
+        # pads, 4 grips, 5 all
         # per binding timing in ms (0 = the profile's)
         if isinstance(src, str): src = SRC[src]
         k = (src if src < 66 else 112 + src - 66) if shifted_index is None else 66 + shifted_index
         o = self.BT + 6 * k
         if shifted_index is None and src >= 78: o = self.DPDIAG_BT + 6 * (src - 78)
         if shifted_diag: o = self.SDIAG_BT + 6 * (src - 78 if src >= 78 else 4 + src - 70)
+        if shifted_click: o = 3200 + 6 * [15, 5, 26, 22].index(src)
         struct.pack_into("<6B", self.b, o, hold // 10, dbl // 10, turbo // 5, dstart // 10, dend // 10,
-                         1 if interrupt else 0)
+                         (1 if interrupt else 0) | (2 if keep else 0) | hap_when << 2 | hap_where << 4)
 
-    def anx(self, i, scale_x=0, scale_y=0, edge_spin=0, slices=0, flags=0, region=(0, 0, 0, 0)):
-        # i: 0..3 sticks / pads, 4 + g shift group
+    def hapx(self, src, hold=0, double=0, shifted_index=None, shifted_click=False, shifted_diag=False):
+        # v10: a binding's long press / double (release) press haptic: 0 as the binding, 1 off, 2 tick, 3 click, 4 strong
+        if isinstance(src, str): src = SRC[src]
+        if shifted_click: k = 124 + [15, 5, 26, 22].index(src)
+        elif shifted_diag: k = 132 + (src - 78 if src >= 78 else 4 + src - 70)
+        elif shifted_index is not None: k = 66 + shifted_index
+        elif src >= 78: k = 128 + src - 78
+        else: k = src if src < 66 else 112 + src - 66
+        self.b[self.HAPX + k] = hold | double << 3
+
+    def trig_hap(self, side, level, where=0): self.b[self.TRIG_HAP + side] = level | where << 2
+    def gyro_hap(self, level, where=0): self.b[self.GYRO_HAP] = level | where << 2
+    def dpad_hap(self, level, where=0, shifted=False): self.b[self.DPAD_HAP + (1 if shifted else 0)] = level | where << 2
+
+    def anx(self, i, scale_x=0, scale_y=0, edge_spin=0, slices=0, flags=0, region=(0, 0, 0, 0), flick_deg=0):
+        # i: 0..3 sticks / pads, 4 + g shift group; flick_deg (v10): flick haptic every so many degrees (5..155)
+        flags |= (flick_deg // 5) << 3
         struct.pack_into("<HHHBB4B", self.b, self.ANX + 12 * i, scale_x, scale_y, edge_spin, slices, flags, *region)
 
     def gyx(self, mode=0, space=0, tilt_dz=0, tilt_8way=0, region=(0, 0, 0, 0), region_deg=0):

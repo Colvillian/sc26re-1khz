@@ -294,7 +294,7 @@
       <h3>Triggers</h3>
       <p><b>Soft pull</b> fires when the trigger passes the point you choose (1–100 %), <b>full pull</b> is the click at the end. Binding the soft pull takes the analog trigger away from Steam. <b>Xbox LT / RT (whole trigger, analog)</b> on the soft pull sends the whole trigger to the Xbox pad (every bit of travel, analog start / end applied, not only past the soft point); on any other input it is a full pull while held. Needs Pad output “Steam + Xbox” or “Xbox only” (cable).</p>
       <h3>Haptics</h3>
-      <p>Every binding has its own haptics (off / tick / click / strong) played on that side’s trackpad actuator when it fires — with turbo on every repeat (firmware v51 test 46+); mouse and scroll modes can tick while moving. Gyro mouse haptics are on the gyro page.</p>
+      <p>Every binding has its own haptics (off / tick / click / strong) played on that side’s trackpad actuator when it fires — with turbo on every repeat (firmware v51 test 46+). With firmware v51.18 test 2+ a binding also chooses <b>when</b> (pressed, let go or both), <b>where</b> (as the input, left / right / both trackpads, the grips or everywhere) and a level of their own for the <b>long</b> and the <b>double / release press</b>. Every stick and trackpad mode, the triggers, the D-pad and the gyro tilt / region have <b>mode haptics</b> of their own in their settings (zones, steps, swipes, the edge, the flick, soft and full pull …), off unless set, and where they play. Gyro mouse haptics are on the gyro page.</p>
       <h3>Touch sensors</h3>
       <p>Stick touch (capsense), grip touch (gripsense), trackpad touch and trackpad clicks are bindable like buttons.</p>
       <h3>Profiles</h3>
@@ -319,7 +319,7 @@
 <script>
 const $=s=>document.querySelector(s);
 /* ---- layout: matches struct remap_profile in app/src/remap.h ---- */
-const PROF_SIZE=3600, CH=40, PROF_VER=9, V6_SIZE=2056, V7_SIZE=3144, V8_SIZE=3232;
+const PROF_SIZE=3752, CH=40, PROF_VER=10, V6_SIZE=2056, V7_SIZE=3144, V8_SIZE=3232, V9_SIZE=3600;
 /* v7 area (struct remap_ext): per binding timing bt[124] x6, xbind[12] x14 (gyro tilt + stick diagonals), anx[12] x12, gyx 16, trig_curve, screen */
 const BT=2056, XBIND=2800, ANX=2968, GYX=3112, TCURVE=3128, SCREEN=3132;
 /* v8 area (struct remap_v8): the shifted clicks of the left / right stick and the left / right trackpad
@@ -329,13 +329,30 @@ const SCLICK=3144, SCLICK_BT=3200, SCLICK_SRC=[15,5,26,22], SCLICK_GRP=[2,3,4,5]
  * diagonals x14 (D-pad 0..3 = sources 78..81, left stick 4..7 = 70..73, right stick 8..11 = 74..77), their
  * timing x6, settings [normal, shifted][D-pad, LS, RS, LP, RP] x4: flags (1 = on), width (deg, 0 = 45), delay ms */
 const DPDIAG=3232, SDIAG=3288, DPDIAG_BT=3456, SDIAG_BT=3480, DIAG=3552;
+/* v10 area (struct remap_v10): haptics. hapx: per binding (order bind, sbind, xbind, sclick, dpdiag, sdiag) bits 0-2
+ * long press, 3-5 double / release press level (0 as the binding, 1 off, 2 tick, 3 click, 4 strong); trigger
+ * soft / full pull, gyro tilt / region edge and physical D-pad (normal, shifted) mode haptics: level | where << 2.
+ * Btime flags bits 2-3 when (0 pressed, 1 let go, 2 both), 4-6 where (0 as the source, 1 left pad, 2 right pad,
+ * 3 both pads, 4 grips, 5 all). Analog haptic bits 2-3 where (0 that side's trackpad, 2 grip, 3 both); anx flags
+ * bits 3-7 flick haptic every x 5 degrees (0 = 30). */
+const HAPX=3600, TRIG_HAP=3744, GYRO_HAP=3746, DPAD_HAP=3747;
+const hapxOfOff=o=>o<1412?(o-488)/14:o<2800?66+(o-1412)/14:o<3144?112+(o-2800)/14:o<3232?124+(o-3144)/14:o<3288?128+(o-3232)/14:132+(o-3288)/14;
 /* a v6 profile (older firmware / files) becomes v7 with an empty v7 area; a v7 one v8 with the shifted
- * clicks the same as the normal ones (as they acted before); a v8 one v9 with exclusive diagonals off */
+ * clicks the same as the normal ones (as they acted before); a v8 one v9 with exclusive diagonals off;
+ * a v9 one v10 with haptics as before */
 function upgradeProfile(d){ const b=new Uint8Array(PROF_SIZE); b.set(d.slice(0,Math.min(d.length,PROF_SIZE)));
   if(b[0]!==0xA7) return b;
   if(b[1]===6){ b.fill(0,V6_SIZE); b[1]=7; }
   if(b[1]===7){ b.fill(0,V7_SIZE); SCLICK_SRC.forEach((x,k)=>{ b.copyWithin(SCLICK+14*k,488+14*x,488+14*x+14); b.copyWithin(SCLICK_BT+6*k,BT+6*x,BT+6*x+6); }); b[1]=8; }
-  if(b[1]===8){ b.fill(0,V8_SIZE); b[1]=PROF_VER; }
+  if(b[1]===8){ b.fill(0,V8_SIZE); b[1]=9; }
+  if(b[1]===9){ /* v10 (as remap.c upgrade): haptics as before */
+    b.fill(0,V9_SIZE);
+    const mh=(o,pad)=>{ const m=b[o]; b[o+8]=(pad?[1,2,3,5,9,10]:[3,4,10]).includes(m)?b[o+8]&3:0; };
+    for(let i=0;i<4;i++) mh(256+18*i,i>=2);
+    for(let g=0;g<8;g++) mh(328+20*g+2,g===4||g===5);
+    for(let k=0;k<12;k++) b[2968+12*k+7]&=1;
+    for(const [o,n] of [[2056,124],[3200,4],[3456,4],[3480,12]]) for(let k=0;k<n;k++) b[o+6*k+5]&=3;
+    b[1]=PROF_VER; }
   return b; }
 const SRC=[
  ["Face buttons",[[0,"A"],[1,"B"],[2,"X"],[3,"Y"]]],
@@ -407,6 +424,10 @@ const modeNameL=(an,L)=>((isPad(an)?MODES_PAD:MODES_STICK).find(([v])=>v===prof[
 const dpLayout=L=>(L?prof[cur][shOff(1)+1]:prof[cur][16])?"4-way":"8-way"+(prof[cur][dgOffL(0,L)]&1?", exclusive diagonals":"");
 const modeName=an=>modeNameL(an,0)+(shBtn(GRP_OF_AN[an])?` <em>⇧ ${shName(GRP_OF_AN[an])}:</em> ${modeNameL(an,1)}`:"");
 const HAPT=[[0,"off"],[1,"tick (light)"],[2,"click"],[3,"strong"]];
+/* v10: binding haptics - when, where, the long / double press sets' levels */
+const HWHEN=[[0,"when it fires (pressed)"],[1,"when let go"],[2,"both"]];
+const HWHERE=[[0,"as the input (its side / its setting)"],[1,"left trackpad"],[2,"right trackpad"],[3,"both trackpads"],[4,"grips"],[5,"everywhere (grips, then trackpads)"]];
+const HSET=[[0,"as the binding"],[1,"off"],[2,"tick (light)"],[3,"click"],[4,"strong"]];
 /* sub-inputs of a stick / pad mode: [source, label] */
 function subSources(an,L){ const o=L===undefined?aOff(an):aOffL(an,L), b=prof[cur], m=b[o], pad=isPad(an), base={ls:30,rs:34,lp:38,rp:42}[an], out=[];
   const gt=an==="lp"?46:50, ctr=an==="lp"?64:65;
@@ -612,7 +633,7 @@ function wireShift(g){
   if(!$("#shb")) return;
   $("#shb").value=String(shBtn(g));
   $("#shb").onchange=e=>{ const v=+e.target.value, b=prof[cur], o=shOff(g), was=b[o]; b[o]=v;
-    if(v&&!was){ b[o+1]=b[16]; if(g>=1&&g<=5) b.copyWithin(dgOffL(g===1?0:g-1,1),dgOffL(g===1?0:g-1,0),dgOffL(g===1?0:g-1,0)+4); if(g>=2&&g<=5){ const an=["ls","rs","lp","rp"][g-2], x=SCLICK_SRC[g-2]; b.copyWithin(o+2,aOffL(an,0),aOffL(an,0)+18);
+    if(v&&!was){ b[o+1]=b[16]; if(g===1) b[DPAD_HAP+1]=b[DPAD_HAP]; if(g>=1&&g<=5) b.copyWithin(dgOffL(g===1?0:g-1,1),dgOffL(g===1?0:g-1,0),dgOffL(g===1?0:g-1,0)+4); if(g>=2&&g<=5){ const an=["ls","rs","lp","rp"][g-2], x=SCLICK_SRC[g-2]; b.copyWithin(o+2,aOffL(an,0),aOffL(an,0)+18);
       b.copyWithin(bOffL(x,1),bOffL(x,0),bOffL(x,0)+14); b.copyWithin(btOffL(x,1),btOffL(x,0),btOffL(x,0)+6); } layer=1; }
     if(!v) layer=0; setDirty(); render(); };
 }
@@ -622,6 +643,23 @@ function gridSvg(j){ const g=k=>S16(22+j*8+k*2)/10000, L=g(0),R=g(1),T=g(2),B=g(
     <line x1="${X(L)}" y1="0" x2="${X(L)}" y2="100" stroke="#e05a5a" stroke-width="1.5"/><line x1="${X(R)}" y1="0" x2="${X(R)}" y2="100" stroke="#e05a5a" stroke-width="1.5"/>
     <line x1="0" y1="${Y(T)}" x2="100" y2="${Y(T)}" stroke="#e05a5a" stroke-width="1.5"/><line x1="0" y1="${Y(B)}" x2="100" y2="${Y(B)}" stroke="#e05a5a" stroke-width="1.5"/>
     ${[0,1,2].flatMap(r=>[0,1,2].map(c=>`<text x="${cx[c]}" y="${cy[r]+4}" text-anchor="middle" font-size="11" fill="#5fb3ff">${r*3+c+1}</text>`)).join("")}</svg>`; }
+/* v10: a mode's haptics - level and where (one byte: level | where << 2). places: [value, name] */
+const MHAP_PAD=[[0,"this side’s trackpad"],[2,"this side’s grip"],[3,"grip, then trackpad"]];
+const MHAP_GLOBAL=(what)=>[[0,`the global setting (${what})`],[1,"this side’s trackpad"],[2,"this side’s grip"],[3,"grip, then trackpad"]];
+function mhapHtml(id,v,label,note,places){
+  return `<div class="row2"><label>${label}</label><select id="${id}">${HAPT.map(([x,n])=>`<option value="${x}">${n}</option>`).join("")}</select><small>${note}</small></div>`+
+    (v&3?`<div class="row2"><label>… played on</label><select id="${id}w">${places.map(([x,n])=>`<option value="${x}">${n}</option>`).join("")}</select></div>`:""); }
+function mhapWire(id,get,set){ const e=$("#"+id), w=$("#"+id+"w"); if(!e) return;
+  e.value=String(get()&3); e.onchange=()=>{ set((get()&~3)|+e.value); setDirty(); render(); };
+  if(w){ w.value=String(get()>>2&3); if(w.selectedIndex<0) w.value="0"; w.onchange=()=>{ set((get()&3)|(+w.value<<2)); setDirty(); }; } }
+/* what a mode's haptics do, per mode (sticks / trackpads) */
+const MHAP_NOTE=(pad,m)=>({0:"a tick when the stick reaches the edge",12:pad?"a tick when the finger reaches the edge (full deflection)":"a tick when the stick reaches the edge",
+  1:`a tick for every new direction${pad?" the finger moves into":""}`,2:`a tick for every new direction or diagonal${pad?" the finger moves into":""}`,3:"ticks while moving",
+  4:pad?"a tick per scroll step":"a tick per scroll notch",5:"a tick for every gate the finger moves into",6:"a tick when the finger reaches the edge (full deflection)",
+  7:"a tick at each flick, and while turning every so many degrees (below)",8:"a tick for every swipe",9:"a tick for every zone the finger moves into",
+  10:"a tick for every new slice",11:pad?"a tick each time it is pressed":"a tick each time it is pushed",13:"a tick when the cursor reaches the edge of the area",
+  14:"a tick when the stick it drives is at full deflection"})[m]||"";
+
 /* exclusive diagonals (v9) of the D-pad (k 0), a stick (1, 2) or a trackpad (3, 4), normal / shifted (L):
  * the switch, the diagonal width (sticks / pads), the delay, and a dial of the 8 zones with the live dot */
 function diagHtml(k,L){ const b=prof[cur], o=dgOffL(k,L), on=!!(b[o]&1);
@@ -664,6 +702,7 @@ function editor(){
       h+=`<div class="sect" style="margin-left:0">Bindings</div><div class="subs">${[[66,"Tilt forward"],[67,"Tilt back"],[68,"Tilt left"],[69,"Tilt right"]].map(([x,n])=>`<div class="item" data-sub="${x}"><span class="k">${n}</span><span class="b${grpText(b,x,0)?"":" none"}">${bindText(x)}</span></div>`).join("")}</div>
         <p class="note wrap">The centre is the controller’s position when the profile becomes active (switch profiles to centre it again).</p>`;
     }
+    if(gm===1||gm===2) h+=mhapHtml("ghap",b[GYRO_HAP],"Haptics",gm===1?"a tick for each direction the tilt comes into":"a tick when the cursor reaches the edge of the area",[[0,"the global setting (Gyro haptics on)"],[1,"both trackpads"],[2,"both grips"],[3,"grips, then trackpads"]]);
     if(gm===2){
       h+=slider("grgx",R(0,50),0,100,1,"Area centre X","% of the screen","")+slider("grgy",R(1,50),0,100,1,"Area centre Y","% of the screen","0 = top")+
          slider("grgw",R(2,100),5,100,1,"Area width","%","")+slider("grgh",R(3,100),5,100,1,"Area height","%","")+
@@ -690,6 +729,7 @@ function editor(){
     wireSl("gtdz",v=>{ b[GYX+2]=Math.round(v); }); if($("#gt8")) $("#gt8").onchange=e=>{ b[GYX+3]=e.target.checked?1:0; setDirty(); };
     ["grgx","grgy","grgw","grgh"].forEach((id,k)=>wireSl(id,v=>{ if(!(b[GYX+4]|b[GYX+5]|b[GYX+6]|b[GYX+7])){ b[GYX+4]=50; b[GYX+5]=50; b[GYX+6]=100; b[GYX+7]=100; } b[GYX+4+k]=Math.round(v); }));
     wireSl("grdeg",v=>{ b[GYX+8]=Math.round(v); });
+    mhapWire("ghap",()=>b[GYRO_HAP],v=>{ b[GYRO_HAP]=v; });
     ed.querySelectorAll("[data-sub]").forEach(e=>e.onclick=()=>openSel(e.dataset.sub));
     return;
   }
@@ -736,9 +776,11 @@ function editor(){
     ed.innerHTML=`<h4>D-pad${useShift(1)?" <em>⇧ shifted</em>":""}</h4>${shiftBar(1)}
       <div class="row2"><label>Layout</label><select id="dpl"><option value="0">8-way — diagonals press both directions</option><option value="1">4-way — one direction at a time</option></select></div>
       ${b[o]?"":diagHtml(0,L)}
+      ${mhapHtml("dhap",b[DPAD_HAP+L],"Haptics",b[o]?"a tick for every new direction":"a tick for every new direction"+(diagOn(0,L)?" or diagonal":" (and diagonal)"),MHAP_PAD)}
       <div class="sect" style="margin-left:0">Bindings</div><div class="subs">${subs.map(([x,n])=>`<div class="item" data-sub="${x}"><span class="k">${n}</span><span class="b">${bindText(x)}</span></div>`).join("")}</div>`;
     $("#dpl").value=String(b[o]); $("#dpl").onchange=e=>{ b[o]=+e.target.value; setDirty(); render(); };
     diagWire(0,L);
+    mhapWire("dhap",()=>b[DPAD_HAP+L],v=>{ b[DPAD_HAP+L]=v; });
     wireShift(1); ed.querySelectorAll("[data-sub]").forEach(e=>e.onclick=()=>openSel(e.dataset.sub));
     return;
   }
@@ -804,8 +846,8 @@ function editor(){
       if(ccust) h+=crvHtml("crvS",cur,cside,"stick deflection",m===3?"cursor speed":"to the game"); }
     if(m===4&&!pad) h+=slider("asp",sp/100,0.1,50,0.1,"Speed","notches / s","at full tilt");
     if(m===4&&pad) h+=slider("asp",sp,5,180,1,"Step","°","degrees of circle per scroll step");
-    if(pad&&[1,2,5,9,10].includes(m)) h+=`<div class="row2"><label>Zone haptics</label><select id="ahap">${HAPT.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>felt every time the finger moves into another ${m===9?"zone":m===5?"gate":"direction"} — so you know where you are without looking</small></div>`;
-    if(m===3||(m===4&&!pad)) h+=`<div class="row2"><label>Haptics</label><select id="ahap">${HAPT.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>${m===3?"ticks while moving":"tick per scroll notch"}</small></div>`;
+    if(!(pad&&m===0)) h+=mhapHtml("ahap",b[o+8],"Haptics",MHAP_NOTE(pad,m)+([1,2,5,9,10].includes(m)&&pad?" — so you know where you are without looking":""),MHAP_PAD);
+    if(m===7&&b[o+8]&3) h+=slider("aflk",(prof[cur][anxOff(an)+7]>>3)*5||30,5,155,5,"Haptics every","°","of turning the flick stick");
     if(pad&&m===10){
       h+=slider("asp",Math.max(2,Math.min(10,sp||8)),2,10,1,"Slices","","1 = top, then clockwise");
       h+=pct("dzi",P(2)||20,5,80,"Centre (cancel)","lift inside it = nothing");
@@ -821,7 +863,6 @@ function editor(){
       h+=slider("xsl",prof[cur][xo+6]||8,2,8,1,"Slices","","1 = up, then clockwise; 4 = up / right / down / left, 8 adds the diagonals");
       h+=pct("dzi",P(2)||30,10,90,"Centre (cancel)","inside it nothing is chosen");
       h+=`<div class="row2"><label>Chooses</label><select id="xact"><option value="0">when the stick comes back to the centre</option><option value="1">on the stick click</option></select></div>`;
-      h+=`<div class="row2"><label>Zone haptics</label><select id="ahap">${HAPT.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>a tick for every new slice</small></div>`;
       h+=`<p class="note wrap">Point the stick at a slice and let it go back to the centre (or click) to choose it. Shown on screen by the Overlay tab; also found by feel.</p>`;
     }
     if(!pad&&m===11){ h+=pct("dzi",P(2)||30,5,95,"Pushed past","how far before it counts as pressed"); h+=`<p class="note wrap">The whole stick is one button: bind “Whole stick” below — long / double / turbo and the rest work as on any button.</p>`; }
@@ -891,12 +932,13 @@ function editor(){
     if($("#srep")) $("#srep").onchange=e=>{ b[o+1]=(b[o+1]&~8)|(e.target.checked?8:0); setDirty(); };
     if($("#rinv")) $("#rinv").onchange=e=>{ b[o+1]=(b[o+1]&~2)|(e.target.checked?2:0); setDirty(); render(); };
     if($("#rfirst")) $("#rfirst").onchange=e=>{ b[o+1]=(b[o+1]&~8)|(e.target.checked?8:0); setDirty(); };
-    if($("#ahap")){ $("#ahap").value=String(b[o+8]); $("#ahap").onchange=e=>{ b[o+8]=+e.target.value; setDirty(); }; }
+    mhapWire("ahap",()=>b[o+8],v=>{ b[o+8]=v; });
+    wireSl("aflk",v=>{ const xo=anxOff(an); b[xo+7]=(b[xo+7]&7)|(Math.round(v/5)<<3); });
     if(m===2) diagWire(AIDX[an]+1,useShift(g)?1:0);
     wireShift(g); ed.querySelectorAll("[data-sub]").forEach(e=>e.onclick=()=>openSel(e.dataset.sub));
     return;
   }
-  const s=sel, g=SGRP[s], bo=bOff(s), m=b[bo], par=parentOf(s), bt0=btOff(s);
+  const s=sel, g=SGRP[s], bo=bOff(s), m=b[bo], par=parentOf(s), bt0=btOff(s), hx=hapxOfOff(bo);
   $("#dlgClear").style.display="";
   const tt = s===58||s===27?0:s===59||s===23?1:-1;
   let trig = "";
@@ -904,7 +946,8 @@ function editor(){
     trig=`<div class="trigbox"><div class="row2"><label>Trigger mode</label><select id="tmode"><option value="0">Simple threshold — soft and full independent</option><option value="1">Hair trigger — soft on any further pull, off on any release</option><option value="2">Hip fire — quick full pull = full only; slow = soft, then full too</option><option value="3">Hip fire exclusive — soft and full never together</option></select><small>applies to this trigger in this profile</small></div>
       ${tm!==1?pct("tsp",softPct(tt),1,100,"Soft pull point","how far the trigger is pulled before soft pull fires; full pull = the click at the end"):""}
       ${tm>=2?slider("thip",U16(106+2*tt)||75,20,400,5,"Hip fire window","ms","pull to the click faster than this = hip fire (full only); Steam: aggressive ≈ 40, normal ≈ 75, relaxed ≈ 150"):""}
-      ${slider("tcv",(U16(TCURVE+2*tt)||100)/100,0.01,4,0.01,"Analog response curve","×","1.0 linear · above = finer at the start of the pull (to Steam and the Xbox pad)")}${pct("tra",U16(110+4*tt)/100,0,90,"Analog start","Steam sees 0 until here (when soft pull is not bound)")}${pct("tre",(U16(112+4*tt)||10000)/100,10,100,"Analog end","Steam sees 100 % from here")}</div>`; }
+      ${slider("tcv",(U16(TCURVE+2*tt)||100)/100,0.01,4,0.01,"Analog response curve","×","1.0 linear · above = finer at the start of the pull (to Steam and the Xbox pad)")}${pct("tra",U16(110+4*tt)/100,0,90,"Analog start","Steam sees 0 until here (when soft pull is not bound)")}${pct("tre",(U16(112+4*tt)||10000)/100,10,100,"Analog end","Steam sees 100 % from here")}
+      ${mhapHtml("thap",b[TRIG_HAP+tt],"Trigger haptics","a tick when soft pull comes on and at the full pull — on top of the bindings’ own",MHAP_GLOBAL("Trigger haptics on"))}</div>`; }
   const trigLink = s===27||s===23 ? `<p class="note">Full pull = the click at the end of the trigger. <a href="#" id="tlink">Soft pull →</a></p>` : s===58||s===59 ? `<p class="note"><a href="#" id="tlink">Full pull →</a></p>` : "";
   const back = par||((s>=10&&s<=13)||s>=78?"dp":null);
   /* sources the firmware only ever taps: radial slices, scroll wheel steps, swipes */
@@ -931,6 +974,10 @@ function editor(){
     ${s===16?`<p class="note wrap">While the remapper is on, Steam does not see this button. Bind it to <b>Pad Steam</b> to give it back to Steam. Steam + D-pad (profiles), the other Steam combinations and holding it alone for 7 s to power off work as always.</p>`:""}
     <div class="row2"><label>Chord</label><select id="bchord">${SHBTN.map(([v,n])=>`<option value="${v}">${v?"only while "+n+" is held":"— none (always) —"}</option>`).join("")}</select><small>chorded press: fires only together with that button</small></div>
     <div class="row2"><label>Haptics</label><select id="bhap">${HAPT.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>when it fires (turbo: every repeat)</small></div>
+    ${b[bo+13]&3||b[HAPX+hx]?`<div class="row2"><label>Haptics when</label><select id="bhwhen">${HWHEN.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>${tapSrc?"a tap: “let go” plays when its tap ends":"let go: when you release the input (turbo: once, not every repeat)"}</small></div>
+    <div class="row2"><label>Haptics where</label><select id="bhwhere">${HWHERE.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>grips: the grip on the input’s side (both for the gyro)</small></div>`:""}
+    ${m&1&&!(m&64)?`<div class="row2"><label>Long press haptics</label><select id="bhhold">${HSET.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>when the long press set fires</small></div>`:""}
+    ${m&18&&!(m&64)?`<div class="row2"><label>${m&16?"Release":"Double"} press haptics</label><select id="bhdbl">${HSET.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>when the ${m&16?"release":"double"} press set fires</small></div>`:""}
     <div class="tools" style="margin-top:4px"><button class="ghost" id="bcopy">Copy binding</button><button class="ghost" id="bpaste"${bindClip?"":" disabled"}>Paste</button></div>
     ${trigLink}`;
   ed.querySelectorAll("[data-bit]").forEach(e=>e.onchange=()=>{ const bit=+e.dataset.bit; let v=(b[bo]&~bit)|(e.checked?bit:0);
@@ -939,16 +986,21 @@ function editor(){
     b[bo]=v; setDirty(); render(); });
   ed.querySelectorAll("[data-gi]").forEach(e=>{ const [x,i]=e.dataset.gi.split(":").map(Number); e.value=String(b[bo+1+x*4+i]); if(e.value==="") e.value="0";
     e.onchange=()=>{ b[bo+1+x*4+i]=+e.value; setDirty(); render(); }; });
-  $("#bhap").value=String(b[bo+13]&3); $("#bhap").onchange=e=>{ b[bo+13]=(b[bo+13]&~3)|+e.target.value; setDirty(); };
+  $("#bhap").value=String(b[bo+13]&3); $("#bhap").onchange=e=>{ b[bo+13]=(b[bo+13]&~3)|+e.target.value; setDirty(); render(); };
+  if($("#bhwhen")){ $("#bhwhen").value=String(b[bt0+5]>>2&3); $("#bhwhen").onchange=e=>{ b[bt0+5]=(b[bt0+5]&~12)|(+e.target.value<<2); setDirty(); }; }
+  if($("#bhwhere")){ $("#bhwhere").value=String(b[bt0+5]>>4&7); $("#bhwhere").onchange=e=>{ b[bt0+5]=(b[bt0+5]&~0x70)|(+e.target.value<<4); setDirty(); }; }
+  if($("#bhhold")){ $("#bhhold").value=String(b[HAPX+hx]&7); $("#bhhold").onchange=e=>{ b[HAPX+hx]=(b[HAPX+hx]&~7)|+e.target.value; setDirty(); render(); }; }
+  if($("#bhdbl")){ $("#bhdbl").value=String(b[HAPX+hx]>>3&7); $("#bhdbl").onchange=e=>{ b[HAPX+hx]=(b[HAPX+hx]&~0x38)|(+e.target.value<<3); setDirty(); render(); }; }
   $("#bchord").value=String(b[bo+13]>>2); $("#bchord").onchange=e=>{ b[bo+13]=(b[bo+13]&3)|(+e.target.value<<2); setDirty(); render(); };
-  $("#bcopy").onclick=()=>{ bindClip=[b.slice(bo,bo+14),b.slice(bt0,bt0+6)]; $("#bpaste").disabled=false; };
-  $("#bpaste").onclick=()=>{ if(bindClip){ b.set(bindClip[0],bo); b.set(bindClip[1],bt0); setDirty(); render(); } };
+  $("#bcopy").onclick=()=>{ bindClip=[b.slice(bo,bo+14),b.slice(bt0,bt0+6),b[HAPX+hx]]; $("#bpaste").disabled=false; };
+  $("#bpaste").onclick=()=>{ if(bindClip){ b.set(bindClip[0],bo); b.set(bindClip[1],bt0); b[HAPX+hx]=bindClip[2]||0; setDirty(); render(); } };
   wireSl("bhold",v=>{ b[bt0]=Math.min(255,Math.round(v/10)); }); wireSl("bdbl",v=>{ b[bt0+1]=Math.min(255,Math.round(v/10)); }); wireSl("bturbo",v=>{ b[bt0+2]=Math.min(255,Math.round(v/5)); });
   wireSl("bdst",v=>{ b[bt0+3]=Math.min(255,Math.round(v/10)); }); wireSl("bden",v=>{ b[bt0+4]=Math.min(255,Math.round(v/10)); });
   if($("#bkeep")) $("#bkeep").onchange=e=>{ b[bt0+5]=(b[bt0+5]&~2)|(e.target.checked?2:0); setDirty(); };
   if($("#bint")) $("#bint").onchange=e=>{ b[bt0+5]=(b[bt0+5]&~1)|(e.target.checked?1:0); setDirty(); };
   wireSl("tsp",v=>setU16(18+2*tt,Math.round(v*100)));
   if($("#tmode")){ $("#tmode").value=String(b[104+tt]); $("#tmode").onchange=e=>{ b[104+tt]=+e.target.value; setDirty(); render(); }; }
+  if(tt>=0) mhapWire("thap",()=>b[TRIG_HAP+tt],v=>{ b[TRIG_HAP+tt]=v; });
   wireSl("thip",v=>setU16(106+2*tt,Math.round(v)));
   wireSl("tra",v=>{ setU16(110+4*tt,Math.round(v*100)); if(!U16(112+4*tt)) setU16(112+4*tt,10000); });
   wireSl("tre",v=>{ setU16(112+4*tt,Math.round(v*100)); });
@@ -973,7 +1025,7 @@ $("#dlgDone").onclick=()=>$("#dlg").close();
     return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom; };
   d.addEventListener("pointerdown",e=>{ downOut=outside(e); });
   d.addEventListener("click",e=>{ if(downOut&&outside(e)&&d.open) d.close(); downOut=false; }); }
-$("#dlgClear").onclick=()=>{ if(typeof sel==="number"){ prof[cur].fill(0,bOff(sel),bOff(sel)+14); setDirty(); render(); } };
+$("#dlgClear").onclick=()=>{ if(typeof sel==="number"){ prof[cur].fill(0,bOff(sel),bOff(sel)+14); prof[cur][HAPX+hapxOfOff(bOff(sel))]=0; setDirty(); render(); } };
 $("#dlg").addEventListener("close",()=>{ layer=0; });
 $("#dlg").addEventListener("close",()=>{ sel=null; render(); });
 $("#pname").oninput=()=>{ saveName(); setDirty(); buildTabs(); };
@@ -1239,8 +1291,9 @@ async function readProfile(p){ const b=new Uint8Array(PROF_SIZE);
     if(o>=V6_SIZE&&b[1]===6) break; /* older firmware: a v6 profile, nothing after it */
     if(o>=V7_SIZE&&b[1]===7) break; /* firmware before v51 test 52: v7 */
     if(o>=V8_SIZE&&b[1]===8) break; /* firmware before v51.18: v8 */
+    if(o>=V9_SIZE&&b[1]===9) break; /* firmware v51.18 (test 1): v9 */
     const d=await read(`sc26re/rmp/${p}/${o.toString(16)}`); b.set(d.slice(0,Math.min(CH,PROF_SIZE-o)),o); }
-  return b[1]===6?upgradeProfile(b.slice(0,V6_SIZE)):b[1]===7?upgradeProfile(b.slice(0,V7_SIZE)):b[1]===8?upgradeProfile(b.slice(0,V8_SIZE)):b; }
+  return b[1]===6?upgradeProfile(b.slice(0,V6_SIZE)):b[1]===7?upgradeProfile(b.slice(0,V7_SIZE)):b[1]===8?upgradeProfile(b.slice(0,V8_SIZE)):b[1]===9?upgradeProfile(b.slice(0,V9_SIZE)):b; }
 let bulk=0; /* reading / saving profiles: the live polls wait (they share the link with it) */
 async function readAll(){
   bulk++;
@@ -1256,16 +1309,20 @@ $("#read").onclick=readAll;
 let fwV7=null; /* the profile layout the firmware takes: 9 (sc26re v51.18+), 8 (v51 test 52 .. v51.17), 0 older */
 async function checkV7(){ if(fwV7!==null) return fwV7;
   const has=async o=>{ try{ const d=await read(`sc26re/rmp/${cur}/${o.toString(16)}`); return !!d&&d.length>0; }catch(e){ return false; } };
-  fwV7=await has(PROF_SIZE-8)?9:await has(V8_SIZE-8)?8:0; return fwV7; }
+  fwV7=await has(PROF_SIZE-8)?10:await has(V9_SIZE-8)?9:await has(V8_SIZE-8)?8:0; return fwV7; }
 /* a profile that uses exclusive diagonals (v9), normal or shifted */
 const usesDiag=b=>[0,1].some(L=>[0,1,2,3,4].some(k=>b[DIAG+4*(5*L+k)]&1));
+/* a profile that uses the v10 haptics: they differ from what upgrading its v9 part gives back */
+const usesHap10=b=>{ const o=b.slice(0,V9_SIZE); o[1]=9; const u=upgradeProfile(o); return u.some((v,i)=>i!==1&&v!==b[i]); };
 let saveNote="";
 async function saveSlot(p){ const b=prof[p], fv=await checkV7();
   if(!fv) throw new Error("this firmware is older than the page (it takes profile v7 or older): update the controller firmware to v51 test 52 or newer");
   /* firmware before v51.18 takes profile v8: everything but the exclusive diagonals (they stay in the editor) */
-  const out=fv===9?b:(()=>{ const o=b.slice(0,V8_SIZE); o[1]=8; return o; })(), n=out.length;
+  /* firmware v51.18 test 1 takes profile v9: everything but the v10 haptics (they stay in the editor) */
+  const out=fv===10?b:(()=>{ const n=fv===9?V9_SIZE:V8_SIZE, o=b.slice(0,n); o[1]=fv; return o; })(), n=out.length;
   if(fv===8&&usesDiag(b)) saveNote=" — exclusive diagonals left out: they need controller firmware v51.18 or newer";
-  const same=back=>fv===9?back.every((v,i)=>v===b[i]):back.slice(0,V8_SIZE).every((v,i)=>i===1||v===b[i]);
+  if(fv<10&&usesHap10(b)) saveNote+=" — the new haptics settings left out: they need controller firmware v51.18 test 2 or newer";
+  const cmp=fv===10?b:upgradeProfile(out), same=back=>back.every((v,i)=>i===1||v===cmp[i]);
   /* as the curves and the accelerometer: over the Puck a piece can be lost (the controller busy writing
    * flash), so read back and send again until it matches */
   let back=null;
@@ -1420,7 +1477,7 @@ $("#vexport").onclick=()=>{ collect(); saveName(); const r=SteamVDF.exportVDF(pr
   $("#pstatus").innerHTML=`<span class="ok">exported 4 profiles as a Steam Input configuration</span>`+(r.dropped.length?` <span class="warn">— no Steam equivalent, left out: ${esc(r.dropped.join(", "))}</span>`:""); };
 $("#clear").onclick=()=>{ if(confirm(`Clear profile ${cur+1}? (Save to controller afterwards.)`)){ prof[cur]=emptyProfile(); sel=null; setDirty(); render(); } };
 $("#export").onclick=()=>{ collect(); const j=JSON.stringify({sc2remap:1,name:nameOf(prof[cur]),data:Array.from(prof[cur]),...(crv[cur].some(v=>v)?{curves:Array.from(crv[cur])}:{}),...(acc[cur].some(v=>v)?{accel:Array.from(acc[cur])}:{})}); const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([j],{type:"application/json"})); a.download=`sc2-remap-${(nameOf(prof[cur])||"profile"+(cur+1)).replace(/\W+/g,"_")}.json`; a.click(); };
-$("#import").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; try{ const j=JSON.parse(await f.text()); if(!j.data||(j.data.length!==PROF_SIZE&&j.data.length!==V8_SIZE&&j.data.length!==V7_SIZE&&j.data.length!==V6_SIZE)) throw new Error("not a profile file for this version"); prof[cur]=upgradeProfile(new Uint8Array(j.data)); crv[cur].fill(0); if(Array.isArray(j.curves)&&j.curves.length===CRV_SIZE) crv[cur].set(j.curves); acc[cur].fill(0); if(Array.isArray(j.accel)&&j.accel.length===ACC_SIZE) acc[cur].set(j.accel); setDirty(); render(); $("#pstatus").innerHTML='<span class="ok">imported — press Save to controller</span>'; }catch(err){ $("#pstatus").innerHTML=`<span class="err">${err.message}</span>`; } e.target.value=""; };
+$("#import").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; try{ const j=JSON.parse(await f.text()); if(!j.data||(j.data.length!==PROF_SIZE&&j.data.length!==V9_SIZE&&j.data.length!==V8_SIZE&&j.data.length!==V7_SIZE&&j.data.length!==V6_SIZE)) throw new Error("not a profile file for this version"); prof[cur]=upgradeProfile(new Uint8Array(j.data)); crv[cur].fill(0); if(Array.isArray(j.curves)&&j.curves.length===CRV_SIZE) crv[cur].set(j.curves); acc[cur].fill(0); if(Array.isArray(j.accel)&&j.accel.length===ACC_SIZE) acc[cur].set(j.accel); setDirty(); render(); $("#pstatus").innerHTML='<span class="ok">imported — press Save to controller</span>'; }catch(err){ $("#pstatus").innerHTML=`<span class="err">${err.message}</span>`; } e.target.value=""; };
 
 /* ---- gyro + gyro as mouse settings (sc26re cfg values, same as the report meter) ---- */
 const BTNOPTS=[[-1,"— none —"],[0,"A"],[1,"B"],[2,"X"],[3,"Y"],[19,"LB"],[9,"RB"],[27,"LT click"],[23,"RT click"],[17,"L4"],[18,"L5"],[7,"R4"],[8,"R5"],[15,"L3"],[5,"R3"],[6,"Menu"],[14,"View"],[13,"D-pad up"],[10,"D-pad down"],[12,"D-pad left"],[11,"D-pad right"],[26,"Left pad click"],[22,"Right pad click"],[25,"Left pad touch"],[21,"Right pad touch"],[24,"Left stick touch"],[20,"Right stick touch"],[29,"Left grip touch"],[28,"Right grip touch"]];

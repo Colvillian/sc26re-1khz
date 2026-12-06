@@ -14,6 +14,7 @@ R1 = ["python3", "test_remap.py"]
 R2 = ["python3", "test_remap2.py"]
 FUZZ = ["python3", "fuzz.py", "11", "10"]
 DIAG = ["python3", "test_diag.py"]
+HAP = ["python3", "test_haptics.py"]
 # (file, original text, mutated text, suites, flavour): flavour "" plain, "gm" with gyro_mouse.c, "asan"
 MUTANTS = [
     ("remap.c", "\t\t\tif(radial_sel[2 + i] >= n)\n\t\t\t{\n\t\t\t\tradial_sel[2 + i] = -1;\n\t\t\t}\n", "", [AUDIT], "asan"),
@@ -33,6 +34,19 @@ MUTANTS = [
     ("imu_raw.h", "c = 1.0f - h2 * (0.5f - h2 * (1.0f / 24.0f));", "c = 1.0f - h2 * 0.5f;", [IMURAW], ""),
     ("imu_raw.h", "o->r[i] += (float)gyro[i] * k;", "o->r[i] += (float)gyro[i] * k * 1.001f;", [IMURAW], ""),
     ("imu_raw.h", "if(o->r[0] * o->r[0] + o->r[1] * o->r[1] + o->r[2] * o->r[2] >= 1e-6f)", "if(o->r[0] * o->r[0] + o->r[1] * o->r[1] + o->r[2] * o->r[2] >= 1e-2f)", [IMURAW], ""),
+    # v10 haptics
+    ("remap.c", "\tif(when != 1U)\n\t{\n\t\tfeedback_src(lvl, s, where);", "\tif(true)\n\t{\n\t\tfeedback_src(lvl, s, where);", [HAP], ""),
+    ("remap.c", "if(when != 0U && lvl != 0U && !repeat", "if(false && lvl != 0U && !repeat", [HAP], ""),
+    ("remap.c", "if(ss->rel_hap != 0U && !ss->down && now >= ss->pulse_until", "if(ss->rel_hap != 0U && !ss->down", [HAP], ""),
+    ("remap.c", "case REMAP_HAP_AT_LEFT: play_at(level, -1, 0); return;", "case REMAP_HAP_AT_LEFT: play_at(level, -1, 1); return;", [HAP], ""),
+    ("remap.c", "return x ? (uint8_t)(x - 1U) : (uint8_t)REMAP_HAPTIC_LEVEL(b->haptic);", "return (uint8_t)REMAP_HAPTIC_LEVEL(b->haptic);", [HAP], ""),
+    ("remap.c", "\telse if(at[k] && m < 0.85f)", "\telse if(at[k] && m < 0.95f)", [HAP], ""),
+    ("remap.c", "\t\t\tif(zone != 0U && zone != zone_was[i])", "\t\t\tif(zone != zone_was[i])", [HAP], ""),
+    ("remap.c", "if((soft_on[t] && !soft_was[t]) || (full && !full_was[t]))", "if(soft_on[t] && !soft_was[t])", [HAP], ""),
+    ("remap.c", "\t\tif(turned[i] >= step)", "\t\tif(turned[i] >= 2.0f * step)", [HAP], ""),
+    ("remap.c", "\tan->haptic = used ? (uint8_t)(an->haptic & 3U) : 0U;", "\tan->haptic &= 3U;", [HAP], ""),
+    ("remap.c", "\t\t\tif(zone != 0U && zone != zone_was)", "\t\t\tif(zone != zone_was)", [HAP], ""),
+    ("remap.c", "\tstatic const int8_t place[4] = { -2, -1, 0, 2 };", "\tstatic const int8_t place[4] = { -2, -1, 2, 0 };", [HAP], ""),
     # exclusive diagonals (profile v9)
     ("remap.c", "if(!(dpad && excl[k].zone == 0U && (excl[k].cand & 1U) && !(z & 1U)))", "if(true)", [DIAG], ""),
     ("remap.c", "\tif(z == 0U || delay == 0U)\n", "\tif(delay == 0U)\n", [DIAG], ""),

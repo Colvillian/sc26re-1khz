@@ -1383,6 +1383,56 @@ def _():
                S(60, L4=1), S(100, L4=1, LP_TOUCH=1, lpx=14000, lpy=14000), S(60, L4=1), N(150)], o
 
 
+# ===== v10 haptics =====
+def _hap(l, t): return at(l, t)["hap"]
+
+@case("hap_bind_when", "binding haptics: A when let go (grips), B pressed and let go (left pad), X long press off, Y double press its own level")
+def _():
+    p = Profile()
+    p.bind("A", key("a"), haptic=2); p.btime("A", hap_when=1, hap_where=4)
+    p.bind("B", key("b"), haptic=1); p.btime("B", hap_when=2, hap_where=1)
+    p.bind("X", key("x"), key("z"), mode=M_HOLD, haptic=3); p.hapx("X", hold=1)
+    p.bind("Y", key("y"), (), key("c"), mode=M_DOUBLE, haptic=1); p.hapx("Y", double=4)
+    def o(l, P):
+        need(_hap(l, 140) == _hap(l, 40), "A: nothing while held", P)
+        need(_hap(l, 200) == _hap(l, 40) + 1, "A: one when let go", P)
+        need(_hap(l, 520) == _hap(l, 200) + 2, "B: pressed and let go", P)
+        need(_hap(l, 1100) == _hap(l, 520), "X: the long press has haptics off", P)
+        need(_hap(l, 1700) == _hap(l, 1100) + 1, "Y: the double press once", P)
+        need(taps(l, "z") == 1 and taps(l, "c") == 1, "long press z, double press c", P)
+    return p, [N(50), S(100, A=1), N(150), S(100, B=1), N(150), S(400, X=1), N(200),
+               S(60, Y=1), N(60), S(80, Y=1), N(400)], o
+
+@case("hap_modes", "mode haptics: left stick 8-way zones, right stick edge (to Steam), left trigger soft and full pull, D-pad directions")
+def _():
+    p = Profile()
+    p.analog(0, DPAD8, dz_in=2000, haptic=1); p.bind("LS_UP", key("w"))
+    p.analog(1, PASS, haptic=2 | 2 << 2)
+    p.trig_soft(0, 30); p.trig_hap(0, 1)
+    p.dpad_hap(1)
+    def o(l, P):
+        need(_hap(l, 330) - _hap(l, 40) == 3, "LS: up, up-right, right (%d)" % (_hap(l, 330) - _hap(l, 40)), P)
+        need(_hap(l, 640) - _hap(l, 330) == 1, "RS: once at the edge", P)
+        need(_hap(l, 1000) - _hap(l, 640) == 2, "LT: soft and full pull", P)
+        need(_hap(l, 1400) - _hap(l, 1000) == 2, "D-pad: up, then up-right", P)
+    return p, [N(50), stick(0, 90, 30000, 80), stick(0, 45, 30000, 80), stick(0, 0, 30000, 80), N(40),
+               stick(1, 90, 15000, 80), stick(1, 90, 32767, 80), stick(1, 0, 32767, 80), N(80),
+               S(120, tl=20000), S(120, tl=32000, LT_CLICK=1), S(100), N(60),
+               S(120, DUP=1), S(120, DUP=1, DRIGHT=1), N(150)], o
+
+@case("hap_modes_pads", "mode haptics on the pads: left swipe each swipe, right single button each press")
+def _():
+    p = Profile()
+    p.analog(2, SWIPE, dz_in=3000, haptic=1); p.bind("LP_RIGHT", key("d"))
+    p.analog(3, SINGLE, haptic=2 | 3 << 2); p.bind("RP_CENTER", key("c"))
+    def o(l, P):
+        need(_hap(l, 250) - _hap(l, 40) == 1, "one swipe", P)
+        need(_hap(l, 800) - _hap(l, 250) == 2, "two presses of the single button", P)
+        need(taps(l, "d") == 1 and taps(l, "c") == 2, "d once, c twice", P)
+    return p, [N(50), pad(0, -15000, 0, 20), pad(0, -5000, 0, 10), pad(0, 5000, 0, 10), pad(0, 15000, 0, 60), N(150),
+               pad(1, 0, 0, 100), N(100), pad(1, 0, 0, 100), N(150)], o
+
+
 # real Steam Input layouts (hwt_vdf.py)
 sys.modules.setdefault("hwt", sys.modules[__name__])
 import hwt_vdf

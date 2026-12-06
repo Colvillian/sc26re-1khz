@@ -9,8 +9,9 @@
 
 #define REMAP_PROFILES 4
 #define REMAP_MAGIC 0xA7
-#define REMAP_VERSION 9
+#define REMAP_VERSION 10
 #define REMAP_VERSION_V8 8 /* still loaded: extended with an empty v9 area (exclusive diagonals off) */
+#define REMAP_VERSION_V9 9 /* still loaded: extended with an empty v10 area (haptics as before) */
 #define REMAP_VERSION_V7 7 /* still loaded: its clicks are copied to the v8 shifted clicks */
 #define REMAP_VERSION_V6 6 /* still loaded: extended with an empty v7 area */
 
@@ -112,6 +113,15 @@ enum
 
 /* per binding timing (v7), 0 = the profile's value */
 #define REMAP_BT_INTERRUPT 0x01 /* long press: another input pressed meanwhile cancels it */
+/* v10: a binding's haptic - when (bits 2-3) and where (bits 4-6) it plays */
+#define REMAP_BT_HAP_WHEN(f) (((f) >> 2) & 3U)  /* 0 when it fires (pressed), 1 when let go, 2 both */
+#define REMAP_BT_HAP_WHERE(f) (((f) >> 4) & 7U) /* REMAP_HAP_AT_* */
+#define REMAP_HAP_AT_SOURCE 0 /* as before: the source's side (triggers / gyro: their global setting) */
+#define REMAP_HAP_AT_LEFT 1   /* left trackpad */
+#define REMAP_HAP_AT_RIGHT 2  /* right trackpad */
+#define REMAP_HAP_AT_PADS 3   /* both trackpads */
+#define REMAP_HAP_AT_GRIPS 4  /* the grips (the source's side; both for a source of both sides) */
+#define REMAP_HAP_AT_ALL 5    /* both grips, then both trackpads */
 #define REMAP_BT_KEEP 0x02      /* with a long / double press: the press still acts at once and while held
                                  * (Steam's regular press that is not "interruptible"); the long / double
                                  * press acts as well */
@@ -139,6 +149,8 @@ struct remap_anx
 #define REMAP_GA_LS 0x02   /* left stick out of its dead zone counts as an activation input */
 #define REMAP_GA_RS 0x04   /* right stick out of its dead zone */
 #define REMAP_AX_REGION_RETURN 0x01 /* mouse region (trackpad): the cursor goes back to the centre when the finger leaves */
+/* v10: flick stick haptics every this many degrees of turning: anx.flags bits 3-7 x 5 (0 = 30) */
+#define REMAP_AX_FLICK_DEG(f) (((f) >> 3) ? ((f) >> 3) * 5U : 30U)
 
 /* gyro extras (v7): profile settings of their own, also without REMAP_PF_GYRO */
 #define REMAP_GYRO_NORMAL 0  /* the gyro mouse / joystick settings */
@@ -172,6 +184,14 @@ struct remap_gyx
 #define REMAP_AF_INVERT_Y 0x40
 #define REMAP_AF_TRACKBALL 0x80    /* trackpad mouse: keeps rolling after the finger leaves (friction = dz_out) */
 
+/* v10: where a mode's haptics play (remap_analog.haptic bits 2-3, v10.trig_hap / gyro_hap bits 2-3) */
+#define REMAP_MHAP_LEVEL(h) ((h) & 3U)
+#define REMAP_MHAP_AT(h) (((h) >> 2) & 3U)
+#define REMAP_MHAP_AT_DEFAULT 0 /* sticks / pads: the trackpad of that side; triggers / gyro: their global setting */
+#define REMAP_MHAP_AT_PAD 1     /* the trackpad of that side (gyro: both) */
+#define REMAP_MHAP_AT_GRIP 2    /* the grip of that side (gyro: both) */
+#define REMAP_MHAP_AT_BOTH 3    /* grip, then trackpad */
+
 struct remap_analog
 {
 	uint8_t mode;
@@ -179,7 +199,8 @@ struct remap_analog
 	uint16_t dz_in;   /* inner dead zone / activation / threshold, 0.01 % of the radius */
 	uint16_t dz_out;  /* outer dead zone, 0.01 % */
 	uint16_t speed;   /* mouse: counts/s (stick) or per swipe (pad); scroll: notches/s x100 (stick) or deg per step (wheel); flick: ms */
-	uint8_t haptic;   /* feedback for mouse / scroll movement / zones: 0 off, 1 tick, 2 click, 3 strong */
+	uint8_t haptic;   /* the mode's own haptics (zones, steps, edge, flick ...): bits 0-1 0 off, 1 tick, 2 click,
+	                   * 3 strong; bits 2-3 (v10) where: REMAP_MHAP_AT_* */
 	int8_t rotate;    /* rotation of the input, degrees */
 	uint16_t curve;   /* response exponent x100 (100 linear, 200 squared); 0 = mode default; pad mouse: acceleration % */
 	uint16_t ring;    /* outer ring radius, 0.01 % (0 = off) */
@@ -268,6 +289,22 @@ struct remap_v9
 	uint8_t reserved[8];
 } __packed;
 
+/* v10: haptics. Per binding: a long press and a double / release press level of their own (hapx,
+ * order as remap_hapx_index(): bind, sbind, xbind, sclick, dpdiag, sdiag), when and where in its
+ * btime flags. Triggers and gyro modes: haptics of their own (soft / full pull, tilt directions,
+ * region edge) */
+#define REMAP_HAPX_COUNT (REMAP_BIND_COUNT + REMAP_SHIFT_SRC_COUNT + REMAP_XBIND_COUNT + REMAP_SCLICK_COUNT + 4 + REMAP_SDIAG_COUNT)
+#define REMAP_HAPX_HOLD(x) ((x) & 7U)         /* 0 as the binding, 1 off, 2 tick, 3 click, 4 strong */
+#define REMAP_HAPX_DOUBLE(x) (((x) >> 3) & 7U) /* the double / release press set */
+struct remap_v10
+{
+	uint8_t hapx[REMAP_HAPX_COUNT];
+	uint8_t trig_hap[2]; /* left, right trigger: soft and full pull (level, REMAP_MHAP_AT_*) */
+	uint8_t gyro_hap;    /* gyro tilt: each direction; region: the edge */
+	uint8_t dpad_hap[2]; /* physical D-pad, normal / shifted: each new direction or diagonal */
+	uint8_t reserved[3];
+} __packed;
+
 struct remap_profile
 {
 	uint8_t magic;
@@ -297,10 +334,12 @@ struct remap_profile
 	struct remap_ext ext; /* v7 */
 	struct remap_v8 v8;
 	struct remap_v9 v9;
+	struct remap_v10 v10;
 } __packed;
 #define REMAP_PROFILE_V6_SIZE 2056
 #define REMAP_PROFILE_V7_SIZE 3144
 #define REMAP_PROFILE_V8_SIZE 3232
+#define REMAP_PROFILE_V9_SIZE 3600
 
 /* response curves (v51.7), kept apart from the profiles (sc26re/crv/<slot>): Steam's custom
  * 4-point curve. Slots 0..3 belong to the profiles, slot 4 is global (gyro only). */

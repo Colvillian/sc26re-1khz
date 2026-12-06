@@ -712,7 +712,7 @@ if (MODEL_ONLY) setInterval(placeView, 250);
  * analog_cfg). Unbound inputs and the remapper off: the Steam button's own name. The profiles are
  * read once per connection and again when the remapper saves (its "sc26re_prof_rev" in storage). */
 const BL = (() => {
-  const PSZ = 3600, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
+  const PSZ = 3752, CH = 40, BIND = 488, SBIND = 1412, XBIND = 2800, SCLICK = 3144, AN = 256, SH = 328;
   /* v9 (firmware v51.18+): exclusive diagonals - D-pad diagonal bindings (sources 78..81), shifted D-pad /
    * stick diagonals (SDIAG: D-pad 0..3, LS 4..7, RS 8..11), settings [normal, shifted][D-pad, LS, RS, LP, RP] */
   const DPDIAG = 3232, SDIAG = 3288, DIAG = 3552;
@@ -731,7 +731,7 @@ const BL = (() => {
   const PAD_MODE = { 3: "Mouse", 4: "Scroll", 5: "Gates", 6: "Joystick", 7: "Flick", 8: "Swipe", 9: "9 zones", 10: "Radial", 12: "Xbox stick", 13: "Mouse region", 14: "Mouse joystick" };
   let prof = [null, null, null, null], loaded = false, want = true, remapOn = null, state = { prof: 0, layer: -1, shift: 0 }, stateT = 0;
   let labels = {}, sig = "";
-  const ok = b => b && b[0] === 0xA7 && (b[1] === 8 || b[1] === 9); /* 8: firmware before v51.18 (no diagonals) */
+  const ok = b => b && b[0] === 0xA7 && b[1] >= 8 && b[1] <= 10; /* 8: firmware before v51.18 (no diagonals); 10: v10 haptics (not shown) */
   const bindOff = s => s < 66 ? BIND + s * 14 : s < 78 ? XBIND + (s - 66) * 14 : DPDIAG + (s - 78) * 14;
   /* exclusive diagonals of the D-pad (k 0), a stick (1, 2) or a pad (3, 4) in profile b, normal / shifted (L) settings */
   const dgOn = (b, k, L) => !!(b[DIAG + 4 * (5 * L + k)] & 1) &&

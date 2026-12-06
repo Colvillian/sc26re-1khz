@@ -82,10 +82,12 @@ static bool release_ok_now(void)
 #define PATH_PREFIX "sc26re/rmp/"
 #define CHUNK 48
 
-BUILD_ASSERT(sizeof(struct remap_profile) == 3600, "remap profile layout (web/remap.html)");
+BUILD_ASSERT(sizeof(struct remap_profile) == 3752, "remap profile layout (web/remap.html)");
 BUILD_ASSERT(offsetof(struct remap_profile, ext) == REMAP_PROFILE_V6_SIZE, "v7 area after the v6 layout");
 BUILD_ASSERT(offsetof(struct remap_profile, v8) == REMAP_PROFILE_V7_SIZE, "v8 area after the v7 layout");
 BUILD_ASSERT(offsetof(struct remap_profile, v9) == REMAP_PROFILE_V8_SIZE, "v9 area after the v8 layout");
+BUILD_ASSERT(offsetof(struct remap_profile, v10) == REMAP_PROFILE_V9_SIZE, "v10 area after the v9 layout");
+BUILD_ASSERT(REMAP_HAPX_COUNT == 144, "v10 hapx: one per binding (web/remap.html)");
 BUILD_ASSERT(REMAP_SRC_DPAD_DIAG == REMAP_BIND_COUNT + REMAP_XBIND_COUNT, "D-pad diagonals after the xbind sources");
 
 static struct remap_profile profiles[REMAP_PROFILES];
@@ -207,6 +209,7 @@ struct src_state
 	bool turbo_on;         /* turbo: its press is out in this report */
 	bool turbo_again;      /* turbo: a press went out in this hold already (the next ones are repeats) */
 	bool pulse_rel;        /* a tap source with "release press": its release set is tapped next */
+	uint8_t rel_hap;       /* v10: a binding haptic for when the source is let go: level | where << 2 */
 };
 BUILD_ASSERT(sizeof(struct src_state) == 56, "src_state packing");
 static bool block_pressed; /* this report: block every source that is down */
@@ -449,30 +452,59 @@ uint8_t remap_haptic_count(void)
 	return fb_count;
 }
 
-static void feedback(uint8_t level, int side)
+/* one feedback: place -1 = the trackpad(s) of side (0 left, 1 right, 2 both), else a place as the
+ * trig_haptic / gyro_haptic_at settings (0 grips, 1 trackpads, 2 grip then trackpad). At most one
+ * per side and kind every 20 ms (the trackpads' and the placed ones apart, as before v51.18). */
+static void play_at(uint8_t level, int place, int side)
 {
-	static int64_t last[3];
+	static int64_t last[2][3];
 	static const uint8_t ch[3] = { HAPTICS_CHANNEL_LEFT_0, HAPTICS_CHANNEL_RIGHT_0, HAPTICS_CHANNELS_PRIMARY };
 	int64_t now = k_uptime_get();
+	int k = place < 0 ? 0 : 1;
 
-	if(level == 0U || side < 0 || side > 2 || now - last[side] < 20)
+	if(level == 0U || level > 3U || side < 0 || side > 2 || now - last[k][side] < 20)
 	{
 		return;
 	}
-	last[side] = now;
+	last[k][side] = now;
 	fb_count++;
-	(void)haptics_play_feedback(level, ch[side]);
+	if(place < 0)
+	{
+		(void)haptics_play_feedback(level, ch[side]);
+	}
+	else
+	{
+		(void)haptics_play_feedback_at(level, (int16_t)place, ch[side]);
+	}
+}
+
+
+/* a mode's own haptics (v10): level and REMAP_MHAP_AT_* in one byte; place_default: where
+ * REMAP_MHAP_AT_DEFAULT plays (-1 = the trackpad of that side; triggers / gyro: their setting) */
+static void mode_fb(uint8_t hap, int side, int place_default)
+{
+	static const int8_t place[4] = { -2, -1, 0, 2 };
+	int pl = place[REMAP_MHAP_AT(hap)];
+
+	play_at((uint8_t)REMAP_MHAP_LEVEL(hap), pl == -2 ? place_default : pl, side);
 }
 
 /* a binding's haptic (v51.4 test 8): trigger sources (soft pull, full pull) play where trig_haptic
  * says, gyro tilt sources where gyro_haptic_at says (grips / trackpads / both), the rest on the
- * trackpads */
-static void feedback_src(uint8_t level, int s)
+ * trackpads. v10: a binding can say where instead (REMAP_HAP_AT_*) */
+static void feedback_src(uint8_t level, int s, uint8_t where)
 {
-	static int64_t last[3];
-	int64_t now = k_uptime_get();
 	int side = src_side(s), place = -1;
 
+	switch(where)
+	{
+		case REMAP_HAP_AT_LEFT: play_at(level, -1, 0); return;
+		case REMAP_HAP_AT_RIGHT: play_at(level, -1, 1); return;
+		case REMAP_HAP_AT_PADS: play_at(level, -1, 2); return;
+		case REMAP_HAP_AT_GRIPS: play_at(level, 0, side); return;
+		case REMAP_HAP_AT_ALL: play_at(level, 2, 2); return;
+		default: break;
+	}
 	if(s == REMAP_SRC_LT_SOFT || s == REMAP_SRC_RT_SOFT || s == CONTROLLER_BUTTON_LEFT_TRIGGER_CLICK ||
 	   s == CONTROLLER_BUTTON_RIGHT_TRIGGER_CLICK)
 	{
@@ -483,22 +515,7 @@ static void feedback_src(uint8_t level, int s)
 	{
 		place = sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT);
 	}
-	if(place < 0)
-	{
-		feedback(level, side);
-		return;
-	}
-	if(level == 0U || side < 0 || side > 2 || now - last[side] < 20)
-	{
-		return;
-	}
-	last[side] = now;
-	fb_count++;
-	{
-		static const uint8_t ch[3] = { HAPTICS_CHANNEL_LEFT_0, HAPTICS_CHANNEL_RIGHT_0, HAPTICS_CHANNELS_PRIMARY };
-
-		(void)haptics_play_feedback_at(level, (int16_t)place, ch[side]);
-	}
+	play_at(level, place, side);
 }
 
 static uint8_t dir_mask(uint8_t mode, float fx, float fy, float dz)
@@ -663,6 +680,10 @@ static void wheel(int j, const struct remap_analog *an, bool active, float fx, f
 			wheel_acc[j] += step;
 			wheel_fire[j] = 1U;
 		}
+		if(wheel_fire[j] != 0U)
+		{
+			mode_fb(an->haptic, j, -1); /* v10: each step of the wheel */
+		}
 	}
 	else
 	{
@@ -813,13 +834,81 @@ static void edge_action(uint8_t a)
 	}
 }
 
+static const struct remap_btime *btime_of(const struct remap_binding *b);
+
+/* v10: a binding's long press / double press levels (hapx), in whichever profile it lives */
+static uint8_t hapx_of(const struct remap_binding *b)
+{
+	for(int k = 0; k < REMAP_PROFILES; ++k)
+	{
+		const struct remap_profile *q = &profiles[k];
+		int i = -1;
+
+		if(b >= q->bind && b < q->bind + REMAP_BIND_COUNT)
+		{
+			i = (int)(b - q->bind);
+		}
+		else if(b >= q->sbind && b < q->sbind + REMAP_SHIFT_SRC_COUNT)
+		{
+			i = REMAP_BIND_COUNT + (int)(b - q->sbind);
+		}
+		else if(b >= q->ext.xbind && b < q->ext.xbind + REMAP_XBIND_COUNT)
+		{
+			i = REMAP_BIND_COUNT + REMAP_SHIFT_SRC_COUNT + (int)(b - q->ext.xbind);
+		}
+		else if(b >= q->v8.sclick && b < q->v8.sclick + REMAP_SCLICK_COUNT)
+		{
+			i = REMAP_BIND_COUNT + REMAP_SHIFT_SRC_COUNT + REMAP_XBIND_COUNT + (int)(b - q->v8.sclick);
+		}
+		else if(b >= q->v9.dpdiag && b < q->v9.dpdiag + 4)
+		{
+			i = REMAP_BIND_COUNT + REMAP_SHIFT_SRC_COUNT + REMAP_XBIND_COUNT + REMAP_SCLICK_COUNT +
+			    (int)(b - q->v9.dpdiag);
+		}
+		else if(b >= q->v9.sdiag && b < q->v9.sdiag + REMAP_SDIAG_COUNT)
+		{
+			i = REMAP_HAPX_COUNT - REMAP_SDIAG_COUNT + (int)(b - q->v9.sdiag);
+		}
+		if(i >= 0)
+		{
+			return q->v10.hapx[i];
+		}
+	}
+	return 0U;
+}
+
+/* the level a binding's set g plays: the binding's, or (v10) the long press / double press set's own */
+static uint8_t bind_level(const struct remap_binding *b, int g)
+{
+	uint8_t x = g == 1 ? REMAP_HAPX_HOLD(hapx_of(b)) : g == 2 ? REMAP_HAPX_DOUBLE(hapx_of(b)) : 0U;
+
+	return x ? (uint8_t)(x - 1U) : (uint8_t)REMAP_HAPTIC_LEVEL(b->haptic);
+}
+
+/* a binding's haptic for set g firing: now (when "pressed" / "both"), and / or kept for when the
+ * source is let go (when "let go" / "both", played by the bindings loop) */
+static void bind_fb(const struct remap_binding *b, int g, int s, bool repeat)
+{
+	const struct remap_btime *bt = btime_of(b);
+	uint8_t lvl = bind_level(b, g), when = REMAP_BT_HAP_WHEN(bt->flags), where = REMAP_BT_HAP_WHERE(bt->flags);
+
+	if(when != 1U)
+	{
+		feedback_src(lvl, s, where);
+	}
+	if(when != 0U && lvl != 0U && !repeat && s >= 0 && s < REMAP_SRC_COUNT)
+	{
+		st[s].rel_hap = (uint8_t)(lvl | where << 2);
+	}
+}
+
 static void fire(const struct remap_binding *b, int g, int s)
 {
 	for(size_t i = 0; i < 4; ++i)
 	{
 		edge_action(b->act[g][i]);
 	}
-	feedback_src(REMAP_HAPTIC_LEVEL(b->haptic), s);
+	bind_fb(b, g, s, false);
 }
 
 static void activate(const struct remap_binding *b, int g, int8_t *slot, int s)
@@ -1044,7 +1133,7 @@ static void run_source(const struct remap_binding *b, struct src_state *s, bool 
 			s->toggled = !s->toggled;
 			if(!s->toggled)
 			{
-				feedback_src(REMAP_HAPTIC_LEVEL(b->haptic), src);
+				bind_fb(b, 0, src, false);
 			}
 		}
 		s->down = down;
@@ -1168,7 +1257,7 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 		if(stick_hap_dist[i] >= 100.0f)
 		{
 			stick_hap_dist[i] = 0.0f;
-			feedback(an->haptic, i);
+			mode_fb(an->haptic, i, -1);
 		}
 	}
 	else if(an->mode == REMAP_ANALOG_SCROLL)
@@ -1182,7 +1271,7 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 		scroll_notch[i] += k;
 		if(floorf(scroll_notch[i]) != floorf(before))
 		{
-			feedback(an->haptic, i);
+			mode_fb(an->haptic, i, -1);
 			/* keep it small: a float that only grows loses the fractions
 			 * after hours of scrolling */
 			scroll_notch[i] -= floorf(scroll_notch[i]);
@@ -1299,7 +1388,7 @@ static void pad_mouse(int side, const struct remap_analog *an, const struct rema
 		if(pad_hap_dist[side] >= 3000.0f)
 		{
 			pad_hap_dist[side] = 0.0f;
-			feedback(an->haptic, side);
+			mode_fb(an->haptic, side, -1);
 		}
 	}
 	else
@@ -1855,11 +1944,33 @@ static float wrap180(float d)
 	return d;
 }
 
+/* v10: a mode haptic when the output reaches the edge (k 0, 1 sticks, 2, 3 pads; 4 .. 8 mouse
+ * regions: sticks, pads, gyro), again once it came back in */
+static void edge_fb(int k, float m, bool on, uint8_t hap, int side, int place_default)
+{
+	static bool at[9];
+
+	if(!on)
+	{
+		at[k] = false;
+	}
+	else if(!at[k] && m >= 0.95f)
+	{
+		at[k] = true;
+		mode_fb(hap, side, place_default);
+	}
+	else if(at[k] && m < 0.85f)
+	{
+		at[k] = false;
+	}
+}
+
 /* flick stick: pushing past the threshold turns the camera to that direction
  * (spread over speed ms), turning the stick around keeps turning 1:1;
  * uses the gyro mouse counts per 360 */
-static void flick(int i, const struct remap_analog *an, bool active, float fx, float fy)
+static void flick(int i, const struct remap_analog *an, const struct remap_anx *ax, bool active, float fx, float fy)
 {
+	static float turned[4]; /* v10: degrees turned since the last haptic */
 	float th = (float)(an->dz_in ? an->dz_in : 8000) * 0.0001f;
 	float m2 = fx * fx + fy * fy;
 	float c360 = (float)gyro_mouse_counts_per_360();
@@ -1876,13 +1987,24 @@ static void flick(int i, const struct remap_analog *an, bool active, float fx, f
 		uint16_t ms = an->speed ? an->speed : 100U;
 
 		flick_on[i] = true;
+		mode_fb(an->haptic, i & 1, -1); /* v10: the flick */
+		turned[i] = 0.0f;
 		/* a new flick adds to one still turning, never more than a full turn */
 		flick_left = CLAMP(flick_left + c360 * a / 360.0f, -c360, c360);
 		flick_rate = fabsf(flick_left) * 1000.0f / (float)MAX(ms, 1U);
 	}
 	else
 	{
-		precise_pending[0] += c360 * wrap180(a - flick_last[i]) / 360.0f;
+		float d = wrap180(a - flick_last[i]), step = (float)REMAP_AX_FLICK_DEG(ax->flags);
+
+		precise_pending[0] += c360 * d / 360.0f;
+		/* v10: a haptic every so many degrees of turning */
+		turned[i] += fabsf(d);
+		if(turned[i] >= step)
+		{
+			mode_fb(an->haptic, i & 1, -1);
+			turned[i] = fmodf(turned[i], step);
+		}
 	}
 	flick_last[i] = a;
 }
@@ -1950,6 +2072,7 @@ static void swipe(int j, const struct remap_analog *an, bool active, int16_t x, 
 	{
 		swipe_fire[j] = dx < 0 ? 4U : 8U;
 	}
+	mode_fb(an->haptic, j, -1); /* v10: each swipe */
 	swipe_anchor[j][0] = x;
 	swipe_anchor[j][1] = y;
 	swipe_done[j] = (an->flags & REMAP_AF_SWIPE_REPEAT) == 0U;
@@ -2419,6 +2542,21 @@ static void region_output(const struct remap_profile *p)
 {
 	int k = -1;
 
+	/* v10: a haptic when the cursor reaches the region's edge */
+	for(int c = 0; c < 5; ++c)
+	{
+		float m = c == 4 ? MAX(fabsf(region_pos[4][0]), fabsf(region_pos[4][1])) : hypotf(region_pos[c][0], region_pos[c][1]);
+
+		if(c == 4)
+		{
+			edge_fb(4 + c, m, region_on[c], p->v10.gyro_hap, 2, sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT));
+		}
+		else
+		{
+			edge_fb(4 + c, m, region_on[c], analog_cfg(p, c)->haptic, c & 1, -1);
+		}
+	}
+
 	/* trackpads first, then sticks, then the gyro */
 	for(int c = 0; c < 5 && k < 0; ++c)
 	{
@@ -2808,6 +2946,18 @@ void remap_process(struct controller_report *r, float dt)
 		{
 			excl_off(0);
 		}
+		{
+			/* v10: D-pad zone haptics (4 / 8-way, exclusive diagonals): a haptic whenever it gets
+			 * into another direction / diagonal, not when let go */
+			static uint32_t zone_was;
+			uint32_t zone = d | (uint32_t)diag_on[0] << 28;
+
+			if(zone != 0U && zone != zone_was)
+			{
+				mode_fb(p->v10.dpad_hap[shifted[REMAP_SHIFT_DPAD] ? 1 : 0], 0, -1);
+			}
+			zone_was = zone;
+		}
 		btn = (raw & ~DP_MASK) | d;
 	}
 	/* invert / rotate sticks and pads as set */
@@ -2856,6 +3006,22 @@ void remap_process(struct controller_report *r, float dt)
 			{
 				excl_off(1 + i);
 			}
+		}
+		{
+			/* v10: zone haptics on the stick (4 / 8-way, exclusive diagonals, single button): a
+			 * haptic whenever it gets into another zone (not when it comes back to the centre) */
+			static uint8_t zone_was[2];
+			uint8_t zone = (uint8_t)(dirs[i] | diag_on[1 + i] << 4);
+
+			if(an->mode == REMAP_ANALOG_SINGLE)
+			{
+				zone = out ? 1U : 0U;
+			}
+			if(zone != 0U && zone != zone_was[i])
+			{
+				mode_fb(an->haptic, i, -1);
+			}
+			zone_was[i] = zone;
 		}
 		{
 			/* "ring first": some games take Shift + W for a sprint only when Shift came first;
@@ -2910,7 +3076,7 @@ void remap_process(struct controller_report *r, float dt)
 			}
 			if(radial_sel[2 + i] >= 0 && radial_sel[2 + i] != prev)
 			{
-				feedback(an->haptic, i);
+				mode_fb(an->haptic, i, -1);
 			}
 			fire_now = (an->flags & REMAP_AF_CLICK) ? (click && !radial_click[2 + i]) : (!out && radial_touch[2 + i]);
 			if(fire_now && radial_sel[2 + i] >= 0)
@@ -3105,12 +3271,16 @@ void remap_process(struct controller_report *r, float dt)
 			{
 				zone = (int16_t)(radial_sel[j] + 1); /* 0 = centre */
 			}
+			else if(an->mode == REMAP_ANALOG_SINGLE)
+			{
+				zone = act ? 1 : -1; /* v10: the whole pad pressed (letting go is no zone) */
+			}
 			/* a tick on every change of zone, and on the first touch when it
 			 * lands in a zone (gates/D-pad/radial: 0 = no zone; grid: all are) */
 			if(zone >= 0 && zone != last_zone[j] &&
 			   (last_zone[j] >= 0 || zone > 0 || an->mode == REMAP_ANALOG_GRID))
 			{
-				feedback(an->haptic, j);
+				mode_fb(an->haptic, j, -1);
 			}
 			last_zone[j] = zone;
 		}
@@ -3154,7 +3324,7 @@ void remap_process(struct controller_report *r, float dt)
 		}
 		if(an->mode == REMAP_ANALOG_FLICK)
 		{
-			flick(2 + j, an, act, fx, fy);
+			flick(2 + j, an, analog_x(p, 2 + j), act, fx, fy);
 		}
 		else
 		{
@@ -3165,6 +3335,7 @@ void remap_process(struct controller_report *r, float dt)
 			 * left pad writes the right stick's slot, which the right pad must
 			 * not clear again */
 			int t = j ^ ((an->flags & REMAP_AF_OTHER_STICK) ? 1 : 0);
+			float em = -1.0f; /* v10: the output's deflection for the edge haptic (-1: not this mode) */
 
 			if(an->mode == REMAP_ANALOG_JOYSTICK && act)
 			{
@@ -3173,12 +3344,14 @@ void remap_process(struct controller_report *r, float dt)
 				stick_dead_zones(an, NULL, &jx, &jy);
 				pad_joy[t][0] = (float)jx / 32767.0f;
 				pad_joy[t][1] = (float)jy / 32767.0f;
+				em = hypotf((float)jx, (float)jy) / 32767.0f;
 			}
 			else if(an->mode == REMAP_ANALOG_MOUSEJOY)
 			{
 				float o[2];
 
 				pad_mousejoy(j, an, analog_x(p, 2 + j), act, x, y, dt, o);
+				em = act ? hypotf(o[0], o[1]) : -1.0f;
 				if(an->flags & REMAP_AF_MJ_XBOX)
 				{
 					xbox_stick[t][0] += o[0];
@@ -3197,7 +3370,9 @@ void remap_process(struct controller_report *r, float dt)
 				stick_dead_zones(an, NULL, &jx, &jy);
 				xbox_stick[t][0] += (float)jx / 32767.0f;
 				xbox_stick[t][1] += (float)jy / 32767.0f;
+				em = hypotf((float)jx, (float)jy) / 32767.0f;
 			}
+			edge_fb(2 + j, em, em >= 0.0f, an->haptic, j, -1);
 		}
 		if(an->mode != REMAP_ANALOG_PASS)
 		{
@@ -3270,6 +3445,11 @@ void remap_process(struct controller_report *r, float dt)
 				if(!gx->tilt_8way && (d & 3U) && (d & 12U))
 				{
 					d &= fabsf(fwd) >= fabsf(side) ? 3U : 12U; /* 4-way: the bigger tilt */
+				}
+				if(d & ~last)
+				{
+					/* v10: a haptic for each direction the tilt comes into */
+					mode_fb(p->v10.gyro_hap, 2, sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT));
 				}
 				last = d;
 				gyro_dirs = d;
@@ -3375,6 +3555,17 @@ void remap_process(struct controller_report *r, float dt)
 			soft_on[t] = past;
 		}
 		soft_past[t] = past;
+		{
+			/* v10: trigger haptics: the soft pull coming on, the full pull */
+			static bool soft_was[2], full_was[2];
+
+			if((soft_on[t] && !soft_was[t]) || (full && !full_was[t]))
+			{
+				mode_fb(p->v10.trig_hap[t], t, sc26re_cfg_get(SC26RE_CFG_TRIG_HAPTIC));
+			}
+			soft_was[t] = soft_on[t];
+			full_was[t] = full;
+		}
 		{
 			/* analog trigger to Steam: output range */
 			uint16_t a = p->trig_range[t][0], e = p->trig_range[t][1];
@@ -3614,10 +3805,16 @@ void remap_process(struct controller_report *r, float dt)
 		 * of a hold has it from fire()); before v51 test 46 only the first one ticked */
 		if(turbo && !turbo_gap && !ss->turbo_on && ss->turbo_again)
 		{
-			feedback_src(REMAP_HAPTIC_LEVEL(b->haptic), s);
+			bind_fb(b, ss->held_group, s, true);
 		}
 		ss->turbo_again = turbo && (ss->turbo_again || !turbo_gap);
 		ss->turbo_on = turbo && !turbo_gap;
+		/* v10: a haptic for when the source is let go (or its tap ends) */
+		if(ss->rel_hap != 0U && !ss->down && now >= ss->pulse_until && now >= ss->release_until)
+		{
+			feedback_src(ss->rel_hap & 3U, s, (uint8_t)(ss->rel_hap >> 2));
+			ss->rel_hap = 0U;
+		}
 		if(ss->pulse_rel && now >= ss->pulse_until + REPEAT_GAP_MS)
 		{
 			ss->pulse_rel = false;
@@ -3661,6 +3858,7 @@ void remap_process(struct controller_report *r, float dt)
 		if(an->mode == REMAP_ANALOG_PASS)
 		{
 			stick_dead_zones(an, remap_curve_stick(i), &x, &y);
+			edge_fb(i, hypotf((float)x, (float)y) / 32767.0f, true, an->haptic, i, -1);
 		}
 		else if(an->mode == REMAP_ANALOG_XBOX)
 		{
@@ -3668,15 +3866,17 @@ void remap_process(struct controller_report *r, float dt)
 
 			flick_on[i] = false;
 			stick_dead_zones(an, remap_curve_stick(i), &x, &y);
+			edge_fb(i, hypotf((float)x, (float)y) / 32767.0f, true, an->haptic, i, -1);
 			xbox_stick[t][0] += (float)x / 32767.0f;
 			xbox_stick[t][1] += (float)y / 32767.0f;
 			x = y = 0;
 		}
 		else
 		{
+			edge_fb(i, 0.0f, false, 0U, i, -1);
 			if(an->mode == REMAP_ANALOG_FLICK)
 			{
-				flick(i, an, true, (float)x / 32767.0f, (float)y / 32767.0f);
+				flick(i, an, analog_x(p, i), true, (float)x / 32767.0f, (float)y / 32767.0f);
 			}
 			else
 			{
@@ -4481,7 +4681,20 @@ bool remap_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
  */
 /* a v6 profile (saved before v7, or written by an older page) becomes v7 with an empty v7 area;
  * a v7 one becomes v8 with its shifted clicks the same as the normal ones (as they acted);
- * a v8 one becomes v9 with exclusive diagonals off */
+ * a v8 one becomes v9 with exclusive diagonals off; a v9 one v10 with haptics as before */
+/* v9 -> v10: a mode's haptic level only where it played before v10 (sticks: mouse, scroll, radial
+ * menu; trackpads: their zones and the mouse), not left over from a mode chosen earlier; where:
+ * as before */
+static void v10_mode_haptic(struct remap_analog *an, bool pad)
+{
+	uint8_t m = an->mode;
+	bool used = pad ? (m == REMAP_ANALOG_DPAD4 || m == REMAP_ANALOG_DPAD8 || m == REMAP_ANALOG_MOUSE ||
+	                   m == REMAP_ANALOG_GATES || m == REMAP_ANALOG_GRID || m == REMAP_ANALOG_RADIAL)
+	                : (m == REMAP_ANALOG_MOUSE || m == REMAP_ANALOG_SCROLL || m == REMAP_ANALOG_RADIAL);
+
+	an->haptic = used ? (uint8_t)(an->haptic & 3U) : 0U;
+}
+
 static void upgrade(struct remap_profile *p)
 {
 	if(p->magic == REMAP_MAGIC && p->version == REMAP_VERSION_V6)
@@ -4502,6 +4715,41 @@ static void upgrade(struct remap_profile *p)
 	if(p->magic == REMAP_MAGIC && p->version == REMAP_VERSION_V8)
 	{
 		memset(&p->v9, 0, sizeof(p->v9)); /* exclusive diagonals off */
+		p->version = REMAP_VERSION_V9;
+	}
+	if(p->magic == REMAP_MAGIC && p->version == REMAP_VERSION_V9)
+	{
+		/* haptics as before v10: no long / double press levels, no mode haptics where, binding
+		 * haptics when pressed where the source is (btime flags bits 2-7 were never set) */
+		memset(&p->v10, 0, sizeof(p->v10));
+		for(int i = 0; i < 4 + REMAP_SHIFT_GROUPS; ++i)
+		{
+			p->ext.anx[i].flags &= REMAP_AX_REGION_RETURN;
+		}
+		for(int i = 0; i < 4; ++i)
+		{
+			v10_mode_haptic(&p->an[i], i >= 2);
+		}
+		for(int g = 0; g < REMAP_SHIFT_GROUPS; ++g)
+		{
+			v10_mode_haptic(&p->shift[g].an, g == REMAP_SHIFT_LPAD || g == REMAP_SHIFT_RPAD);
+		}
+		for(size_t i = 0; i < ARRAY_SIZE(p->ext.bt); ++i)
+		{
+			p->ext.bt[i].flags &= 3U;
+		}
+		for(int i = 0; i < REMAP_SCLICK_COUNT; ++i)
+		{
+			p->v8.sclick_bt[i].flags &= 3U;
+		}
+		for(int i = 0; i < 4; ++i)
+		{
+			p->v9.dpdiag_bt[i].flags &= 3U;
+		}
+		for(int i = 0; i < REMAP_SDIAG_COUNT; ++i)
+		{
+			p->v9.sdiag_bt[i].flags &= 3U;
+		}
 		p->version = REMAP_VERSION;
 	}
 }
@@ -4652,7 +4900,7 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 
 	ARG_UNUSED(param);
 	if(key == NULL || key[0] < '0' || key[0] >= '0' + REMAP_PROFILES || key[1] != '\0' ||
-	   (len != sizeof(struct remap_profile) && len != REMAP_PROFILE_V8_SIZE && len != REMAP_PROFILE_V7_SIZE &&
+	   (len != sizeof(struct remap_profile) && len != REMAP_PROFILE_V9_SIZE && len != REMAP_PROFILE_V8_SIZE && len != REMAP_PROFILE_V7_SIZE &&
 	    len != REMAP_PROFILE_V6_SIZE))
 	{
 		return 0;

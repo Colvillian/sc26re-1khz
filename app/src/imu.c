@@ -52,7 +52,9 @@ static const struct device *const imu_dev = DEVICE_DT_GET(DT_ALIAS(accel0));
 #define IMU_DEGREES_E5_PER_RADIAN 5729578.0f
 #define IMU_QUATERNION_REPORT_SCALE INT16_MAX
 #define IMU_SFLP_BIAS_UPDATE_INTERVAL_US USEC_PER_SEC
-#define IMU_STREAM_THREAD_STACK_SIZE 2048
+/* measured (v51.18 stack test: gyro mouse, every IMU rate in the firmware test): at most 936 bytes
+ * used; 1536 keeps 1.6 times that (v51.18: 2048, for the v10 profile's RAM) */
+#define IMU_STREAM_THREAD_STACK_SIZE 1536
 /* Above haptics/puck/ESB (8-10): per-batch work is now short, and a late wake-up
  * directly delays the next FIFO read. */
 #define IMU_STREAM_THREAD_PRIORITY 6
@@ -281,7 +283,8 @@ K_THREAD_STACK_DEFINE(imu_stream_stack, IMU_STREAM_THREAD_STACK_SIZE);
 static struct k_thread imu_stream_thread;
 static void imu_stream_thread_main(void *arg1, void *arg2, void *arg3);
 static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3);
-#define IMU_FAST_THREAD_STACK_SIZE 2048
+/* measured as the stream thread: at most 768 bytes used; 1536 keeps twice that */
+#define IMU_FAST_THREAD_STACK_SIZE 1536
 /* above the FIFO stream thread: it reads the sample the next report carries */
 #define IMU_FAST_THREAD_PRIORITY 5
 K_THREAD_STACK_DEFINE(imu_fast_stack, IMU_FAST_THREAD_STACK_SIZE);

@@ -12,12 +12,12 @@ async function feature(op, path, data = []) {
   const p = Buffer.from(path), req = Buffer.alloc(64); req[0] = op; req[1] = p.length + 1 + data.length; p.copy(req, 2); Buffer.from(data).copy(req, 3 + p.length);
   return Buffer.from((await post('/feature', req.toString('hex'))).rsp, 'hex');
 }
-async function slot3() { let out = ''; for (let o = 0; o < 3600; ) { const r = await feature(0xED, 'sc26re/rmp/3/' + o.toString(16)); const d = r.slice(4, 3 + r[1]); out += d.toString('hex'); o += d.length; } return out; }
+async function slot3() { let out = ''; for (let o = 0; o < 3752; ) { const r = await feature(0xED, 'sc26re/rmp/3/' + o.toString(16)); const d = r.slice(4, 3 + r[1]); out += d.toString('hex'); o += d.length; } return out; }
 (async () => {
   /* something in slot 4 and profile 2 active before the test */
   /* v9 with exclusive D-pad diagonals and an up-right binding: the restore must bring the v9 area back too */
-  const mine = Buffer.alloc(3600); mine[0] = 0xA7; mine[1] = 9; mine.write('mine', 2); mine[3552] = 1; mine[3554] = 30; mine[3233] = 0x1E;
-  for (let o = 0; o < 3600; o += 40) await feature(0xEE, 'sc26re/rmp/3/' + o.toString(16), [...mine.slice(o, o + 40)]);
+  const mine = Buffer.alloc(3752); mine[0] = 0xA7; mine[1] = 10; mine.write('mine', 2); mine[3552] = 1; mine[3554] = 30; mine[3233] = 0x1E; mine[3600] = 0x1C; mine[3744] = 5;
+  for (let o = 0; o < 3752; o += 40) await feature(0xEE, 'sc26re/rmp/3/' + o.toString(16), [...mine.slice(o, o + 40)]);
   await feature(0xEF, 'sc26re/rmp/3');
   await feature(0xEE, 'sc26re/remap_profile', [1, 0]); await feature(0xEF, 'sc26re/remap_profile');
   /* no Xbox pad at the PC (pad_out 0, as the cases were exported): Xbox outputs reach Steam */
@@ -32,7 +32,7 @@ async function slot3() { let out = ''; for (let o = 0; o < 3600; ) { const r = a
   await pg.click('#connect');
   check('connects and finds the test firmware', await pg.waitForFunction(() => !document.querySelector('#run').disabled, null, { timeout: 15000 }).then(() => true, () => false), await pg.textContent('#status'));
   await pg.click('#run');
-  const done = await pg.waitForFunction(() => /are back|RESTORE FAILED/.test(document.querySelector('#log').textContent), null, { timeout: 600000 }).then(() => true, () => false);
+  const done = await pg.waitForFunction(() => /are back|RESTORE FAILED/.test(document.querySelector('#log').textContent), null, { timeout: 1500000 }).then(() => true, () => false); /* every case read back since the Puck fix: ~2x longer */
   check('runs every case and restores', done && /are back/.test(await pg.textContent('#log')), (await pg.textContent('#log')).slice(-300));
   check('the page itself finds no difference from the simulator', /(?<!\d)(\d+) of \1 as in the simulator/.test(await pg.textContent('#log')), (await pg.textContent('#log')).match(/\d+ of \d+ as in the simulator/));
   const res = await pg.evaluate(() => window.hwtResults);

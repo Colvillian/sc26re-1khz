@@ -108,7 +108,7 @@ const keysNow = async () => { const ev = (await get('/events')).filter(e => e.sp
 
   // ---- an old (v8) profile file: loads with the diagonals off
   const old = await pg.evaluate(() => { const b = prof[cur].slice(0, V8_SIZE); b[1] = 8; return upgradeProfile(b); });
-  check('a v8 file comes in as v9 with the v9 area empty', old[1] === 9 && old.length === 3600 && old.slice(3232).every(v => v === 0));
+  check('a v8 file comes in (as v10) with the v9 area empty', old[1] === 10 && old.length === 3752 && old.slice(3232, 3600).every(v => v === 0));
   check('no page errors', errs.length === 0, errs.join(' | '));
   await br.close();
   const bad = results.filter(x => !x).length;

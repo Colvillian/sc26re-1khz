@@ -379,7 +379,7 @@ def v8_upload_turns_the_diagonals_off():
         assert s.feature(0xEE, "sc26re/rmp/0/%x" % o, bytes(old[o:o + 40]))[0] == 0
     assert s.feature(0xEF, "sc26re/rmp/0")[0] == 0
     d = s.download(0)
-    assert d[1] == 9 and d[3232:] == bytes(368), "v9 area cleared"
+    assert d[1] == 10 and d[3232:3600] == bytes(368), "v9 area cleared"
     s.cfg("remap_profile", 0); s.cfg("remap_on", 1); s.run(10)
     s.press('DUP', 'DRIGHT'); s.run(5)
     assert held(s) == {W, D}, held(s)

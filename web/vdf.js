@@ -1,6 +1,6 @@
 /* Steam Input controller configurations (.vdf, "controller_mappings") <-> sc26re remapper profiles.
  * Used by remap.html; also loads in node (module.exports) for the tests in tools/sim/test_vdf.js.
- * Profile layout: struct remap_profile in app/src/remap.h (v9, 3600 bytes).
+ * Profile layout: struct remap_profile in app/src/remap.h (v10, 3752 bytes).
  *
  * What maps 1:1: keys, modifiers, mouse buttons / wheel, gamepad buttons, mode shifts, action
  * sets (profiles), hold layers, Full / Long / Double / Start / release / Soft press, toggle, turbo,
@@ -11,7 +11,7 @@
  * keys) and Steam's own commands (screenshots, overlay, on-screen keyboard) - they are listed. */
 (function (root) {
   "use strict";
-  const PROF_SIZE = 3600, BT = 2056, XBIND = 2800, ANX = 2968, GYX = 3112, TCURVE = 3128;
+  const PROF_SIZE = 3752, BT = 2056, XBIND = 2800, ANX = 2968, GYX = 3112, TCURVE = 3128;
   /* v9: exclusive diagonals, settings [normal, shifted][D-pad, LS, RS, LP, RP] x4 (Steam has none: export leaves them out) */
   const DIAG = 3552;
   /* v8: shifted clicks of the left / right stick and the left / right pad (sources 15, 5, 26, 22) and their timing */
@@ -138,7 +138,7 @@
   /* ---------------- helpers on profile bytes ---------------- */
   function emptyProfile(name) {
     const b = new Uint8Array(PROF_SIZE), dv = new DataView(b.buffer);
-    b[0] = 0xA7; b[1] = 9;
+    b[0] = 0xA7; b[1] = 10;
     const nm = new TextEncoder().encode(String(name || "").slice(0, 13)); b.set(nm.slice(0, 13), 2);
     dv.setUint16(18, 5000, true); dv.setUint16(20, 5000, true);
     for (let j = 0; j < 2; j++) { dv.setInt16(22 + j * 8, -3333, true); dv.setInt16(24 + j * 8, 3333, true); dv.setInt16(26 + j * 8, 3333, true); dv.setInt16(28 + j * 8, -3333, true); }
@@ -805,6 +805,13 @@
           const eight = k === 0 ? !(L ? b[SH_OFF(1) + 1] : b[16]) : b[L ? SH_OFF(g) + 2 : AN_OFF(k - 1)] === 2;
           if (eight) dropped.add(`exclusive diagonals of the ${DGN[k]}${L ? " (shifted)" : ""}: Steam has none, exported as 8-way without the diagonal bindings`);
         }
+      }
+      { /* v10 haptics: Steam Input has no such settings */
+        let bt = false;
+        for (const [o, n] of [[BT, 124], [3200, 4], [3456, 4], [3480, 12]]) for (let k = 0; k < n; k++) bt = bt || (b[o + 6 * k + 5] & 0x7C) !== 0;
+        if (bt || b.slice(3600, 3744).some(v => v)) dropped.add("binding haptics when let go / where / long and double press levels (no Steam equivalent)");
+        const mw = [0, 1, 2, 3].some(i => b[AN_OFF(i) + 8] & 12) || [2, 3, 4, 5].some(g => b[SH_OFF(g) + 2 + 8] & 12);
+        if (mw || b[3744] || b[3745] || b[3746] || b[3747] || b[3748]) dropped.add("mode haptics of the remapper (triggers, gyro, D-pad, where they play) (no Steam equivalent)");
       }
       return N(["id", String(pid)], ["name", name], ["group_source_bindings", N(...gsb)]);
     };

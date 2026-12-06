@@ -67,6 +67,19 @@ def rnd_profile(r, name):
             if r.random() < .5: rb(Profile.DPDIAG + 14 * k)
         for k in range(16):
             if r.random() < .25: p.b[Profile.DPDIAG_BT + 6 * k: Profile.DPDIAG_BT + 6 * k + 6] = bytes([r.choice([0, 5, 30, 255]), r.choice([0, 10, 40]), r.choice([0, 1, 8, 255]), r.choice([0, 0, 3, 20]), r.choice([0, 0, 5, 30]), r.randrange(4)])
+    # v10 area: binding haptic levels / when / where, mode haptics with where, flick steps (and junk values)
+    if r.random() < .7:
+        for k in range(144):
+            if r.random() < .2: p.b[Profile.HAPX + k] = r.choice([0, 1, 4, 0x21, 0x3F, 0xFF, r.randrange(256)])
+        for o, n in ((2056, 124), (3200, 4), (3456, 4), (3480, 12)):
+            for k in range(n):
+                if r.random() < .2: p.b[o + 6 * k + 5] = (p.b[o + 6 * k + 5] & 3) | r.randrange(64) << 2
+        for o in range(Profile.TRIG_HAP, Profile.TRIG_HAP + 5):
+            if r.random() < .4: p.b[o] = r.choice([0, 1, 2 | 4, 3 | 8, 3 | 12, r.randrange(256)])
+        for i in range(4):
+            if r.random() < .4: p.b[256 + 18 * i + 8] = r.choice([0, 1, 2, 3, 7, 11, 15, r.randrange(256)])
+        for k in range(12):
+            if r.random() < .3: p.b[2968 + 12 * k + 7] = (p.b[2968 + 12 * k + 7] & 7) | r.choice([0, 8, 48, 248])
     return p
 
 NOSTEAMCHORD = (1 << 16)
