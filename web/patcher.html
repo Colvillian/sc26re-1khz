@@ -292,6 +292,9 @@
     <div class="help" id="h_pkbd">The stock Puck checks every keyboard report from the controller and passes it to the PC only when its keys are Enter, Esc, Tab or the arrows with no Shift / Ctrl / Alt (the keys of the controller&rsquo;s desktop mode). Everything else is dropped, so keyboard binds of the on-controller remapper never reach the PC over the Puck (they work over the cable and Bluetooth). This patch skips that check (one instruction). Located by code structure; untick to put the stock check back.</div>
     <label class="chkrow"><input type="checkbox" id="pmouse" checked><span>Mouse with 5 buttons <span class="tag rec">middle, back, forward</span></span><button type="button" class="info" data-help="h_pmouse">i</button></label>
     <div class="help" id="h_pmouse">The Puck tells the PC its mouse has only a left and a right button, so middle / back / forward clicks from the remapper are ignored over the Puck. This changes 3 bytes of the Puck&rsquo;s HID report descriptor (2 buttons + 6 padding bits &rarr; 5 buttons + 3 padding bits): same length, same report. Unplug and replug the Puck after flashing so the PC reads the new descriptor. Untick to restore the stock 2 buttons.</div>
+    <h3>Xbox 360 pad</h3>
+    <label class="chkrow"><input type="checkbox" id="pxi"><span>XInput: an Xbox 360 pad on the Puck <span class="tag rec">needs sc26re v51.19+</span></span><button type="button" class="info" data-help="h_pxi">i</button></label>
+    <div class="help" id="h_pxi">Games that read XInput get an <b>Xbox 360 pad</b> over the Puck, as over the USB cable: the remapper&rsquo;s Pad output &ldquo;Xbox 360 only&rdquo; or &ldquo;Steam + Xbox 360&rdquo; feeds it, the game&rsquo;s <b>rumble</b> goes back to the controller, Windows&rsquo; own Xbox 360 driver takes it (nothing to install). <b>One</b> Xbox pad: the first controller that sends to it has it until it stops for a second. It takes the place of Valve&rsquo;s debug console (a COM port the Puck shows to the PC, used by nothing in Steam), so the controller slots keep their interface numbers. Safety: if the PC starts but cannot finish setting up the Puck, it restarts and after the second try runs exactly as Valve&rsquo;s firmware until it is unplugged. Only for PROTEUS_FW_6AC6869B. With the Xbox output on, the pad report over the Puck runs about 5% slower (the Xbox state takes room in the radio packets, at most every 2 ms); with it off nothing changes. Untick to put the debug console back.</div>
     <button id="pgo" class="btn" disabled style="width:100%;margin-top:14px;padding:12px">Load a Puck firmware file first</button>
     <div id="plog"></div>
   </div>
@@ -792,9 +795,15 @@ function patch(src, opts) {
 
   /* --- container --- */
   const sz = out.length - 32; out[4] = sz & 0xff; out[5] = (sz >>> 8) & 0xff; out[6] = (sz >>> 16) & 0xff; out[7] = (sz >>> 24) & 0xff;
-  const crc = crc32(out, 32); out[8] = crc & 0xff; out[9] = (crc >>> 8) & 0xff; out[10] = (crc >>> 16) & 0xff; out[11] = (crc >>> 24) & 0xff;
+  let res = out;
+  if (opts.xinput !== undefined) {
+    const X = puckXiApply(out, opts.xinput);
+    if (!X.ok) { if (opts.xinput) return { ok: false, errors: [X.err] }; log.push(["w", X.err + " — left as it is"]); }
+    else { res = X.out; log.push(["ok", opts.xinput ? "Xbox 360 pad (XInput): on" + (X.changed ? "" : " (already)") : "Xbox 360 pad (XInput): off (stock debug console)" + (X.changed ? "" : " (already)")]); }
+  }
+  const crc = crc32(res, 32); res[8] = crc & 0xff; res[9] = (crc >>> 8) & 0xff; res[10] = (crc >>> 16) & 0xff; res[11] = (crc >>> 24) & 0xff;
   log.push(["ok", `CRC32 = 0x${crc.toString(16).padStart(8, "0")}`]);
-  return { ok: true, out, log };
+  return { ok: true, out: res, log };
 }
 
 if (typeof module !== "undefined") module.exports = { hafixState, fastpathState, locate, inspect, patch, plan, crc32, movw, decMovw, f32ToF16, f16ToF32, TICK_HZ, STOCK };
@@ -881,6 +890,52 @@ function puckMouseSite(b) {
   if (b[o + 19] !== n || b[o + 23] !== 8 - n || (n !== 2 && n !== 5)) return null;
   return { o, buttons: n };
 }
+/* ---------- Puck: XInput (sc26re tools/puck_xinput; PROTEUS_FW_6AC6869B only) ----------
+   The CDC debug console (interfaces 0-1) becomes an Xbox 360 pad (interface 0) and an empty
+   interface 1, so the slots stay on 2-5. Code: a 2332-byte blob at 0x32380 (emulator-tested),
+   hooks: init table 0x2419C, bl at 0x18E5C, heap end 0xFE2C, radio filter 0xA472. */
+const PUCK_XI = { len: 0x2A37C, at: 0x32380, base: 0x8000, blob: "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",
+  checks: [[0x1FC1A,"2de9f041"],[0x1FAE8,"70b50446"],[0x2011A,"f8b50546"],[0x200C6,"43689869f2f745ba"],[0x200CE,"70b591f9"],
+    [0x0FFBC,"70b50d4c"],[0x1F9CC,"30b48488"],[0x235D0,"38b53022"],[0x1ABB8,"01460148"],[0x0C650,"08b50446"],[0x0E1B4,"07b50948"],
+    [0x0FAA0,"0148006870470000"],[0xA44E,"b078a0f16003"],[0xA366,"15f80830"],[0xB3A0,"f0b500f5"],[0x31698,"447c0200"],[0x316A0,"c0930020"],[0x316A4,"00000000"]],
+  sites: [[0x2419C,"b5e10000"],[0x18E5C,"06f0ddfe"],[0xFE2C,"00ff0120"],[0xA472,"412815f80820"]] };
+const hexb = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
+function thumbBL(src, dst, bw) {
+  let off = dst - (src + 4); const s = off < 0 ? 1 : 0; off &= (1 << 25) - 1;
+  const i1 = (off >> 23) & 1, i2 = (off >> 22) & 1, j1 = (~i1 ^ s) & 1, j2 = (~i2 ^ s) & 1;
+  const hw1 = 0xF000 | (s << 10) | ((off >> 12) & 0x3FF), hw2 = (bw ? 0x9000 : 0xD000) | (j1 << 13) | (j2 << 11) | ((off >> 1) & 0x7FF);
+  return [hw1 & 255, hw1 >> 8, hw2 & 255, hw2 >> 8];
+}
+/* state of a Puck file: "off" (Valve's layout), "on" (this XInput blob), or null (another version) */
+function puckXiState(b) {
+  const P = PUCK_XI, at = (a, n) => b.subarray(32 + a - P.base, 32 + a - P.base + n), eq = (a, h) => { const x = at(a, h.length / 2), y = hexb(h); return x.length === y.length && x.every((v, i) => v === y[i]); };
+  const plen = u32(b, 4);
+  if (!P.checks.every(([a, h]) => eq(a, h))) return null;
+  if (plen === P.len && P.sites.every(([a, h]) => eq(a, h))) return "off";
+  const blob = Uint8Array.from(atob(P.blob), c => c.charCodeAt(0));
+  if (plen === P.at - P.base + blob.length && at(P.at, blob.length).every((v, i) => v === blob[i])) return "on";
+  return null;
+}
+/* returns a new buffer with XInput on or off (header length set; the caller sets the CRC) */
+function puckXiApply(b, on) {
+  const P = PUCK_XI, st = puckXiState(b); if (st === null) return { ok: false, err: "XInput: this Puck firmware is not PROTEUS_FW_6AC6869B (or was patched differently)" };
+  if ((st === "on") === on) return { ok: true, out: b, changed: false };
+  const blob = Uint8Array.from(atob(P.blob), c => c.charCodeAt(0)), o = a => 32 + a - P.base;
+  let out;
+  if (on) {
+    out = new Uint8Array(32 + P.at - P.base + blob.length); out.set(b.subarray(0, 32 + P.len)); out.fill(0xFF, 32 + P.len, o(P.at)); out.set(blob, o(P.at));
+    const e = i => u32(blob, i * 4), boot = e(0), hook = e(1), tlv = e(4);
+    [boot & 255, (boot >> 8) & 255, (boot >> 16) & 255, boot >>> 24].forEach((v, i) => out[o(0x2419C) + i] = v);
+    out.set(thumbBL(0x18E5C, hook & ~1, false), o(0x18E5C));
+    out.set([0x00, 0xFC, 0x01, 0x20], o(0xFE2C));
+    out.set([...thumbBL(0xA472, tlv & ~1, true), 0x00, 0xBF], o(0xA472));
+  } else {
+    out = new Uint8Array(32 + P.len); out.set(b.subarray(0, 32 + P.len));
+    for (const [a, h] of P.sites) out.set(hexb(h), o(a));
+  }
+  const n = out.length - 32; out[4] = n & 255; out[5] = (n >> 8) & 255; out[6] = (n >> 16) & 255; out[7] = n >>> 24;
+  return { ok: true, out, changed: true };
+}
 function puckInspect(b) {
   const L = puckLocate(b), rows = [], row = (k, v, st) => rows.push({ k, v, st: st || "ok" });
   row("Container", `PROTEUS (Puck) · ${L.header.sizeOk ? "size OK" : "size MISMATCH"} · CRC ${L.header.crcStored === L.header.crcActual ? "OK" : "BAD"}`, L.header.sizeOk && L.header.crcStored === L.header.crcActual ? "ok" : "bad");
@@ -891,6 +946,8 @@ function puckInspect(b) {
   const K = puckKbdSite(b), M = puckMouseSite(b);
   row("Keyboard", K ? (K.patched ? "every key (patched)" : "only Enter / Esc / Tab / arrows (stock) — remapper keys are dropped") : "filter not found", K ? (K.patched ? "ok" : "warn") : "bad");
   row("Mouse buttons", M ? (M.buttons === 5 ? "5: left, right, middle, back, forward (patched)" : "2: left, right (stock)") : "descriptor not found", M ? (M.buttons === 5 ? "ok" : "warn") : "bad");
+  const X = puckXiState(b);
+  row("Xbox 360 pad (XInput)", X === "on" ? "on: one Xbox pad for the controllers (instead of the debug console)" : X === "off" ? "off (stock: debug console)" : "not available for this Puck version", X === null ? "warn" : "ok");
   return { L, rows };
 }
 function puckPatch(src, opts) {
@@ -917,9 +974,15 @@ function puckPatch(src, opts) {
     else { const n = opts.mouse5 ? 5 : 2; out[M.o + 11] = n; out[M.o + 19] = n; out[M.o + 23] = 8 - n;
       log.push(["ok", `Mouse: ${n} buttons` + (opts.mouse5 ? " (middle, back, forward added)" : " (stock)")]); }
   }
-  const crc = crc32(out, 32); out[8] = crc & 0xff; out[9] = (crc >>> 8) & 0xff; out[10] = (crc >>> 16) & 0xff; out[11] = (crc >>> 24) & 0xff;
+  let res = out;
+  if (opts.xinput !== undefined) {
+    const X = puckXiApply(out, opts.xinput);
+    if (!X.ok) { if (opts.xinput) return { ok: false, errors: [X.err] }; log.push(["w", X.err + " — left as it is"]); }
+    else { res = X.out; log.push(["ok", opts.xinput ? "Xbox 360 pad (XInput): on" + (X.changed ? "" : " (already)") : "Xbox 360 pad (XInput): off (stock debug console)" + (X.changed ? "" : " (already)")]); }
+  }
+  const crc = crc32(res, 32); res[8] = crc & 0xff; res[9] = (crc >>> 8) & 0xff; res[10] = (crc >>> 16) & 0xff; res[11] = (crc >>> 24) & 0xff;
   log.push(["ok", `CRC32 = 0x${crc.toString(16).padStart(8, "0")}`]);
-  return { ok: true, out, log };
+  return { ok: true, out: res, log };
 }
 
 </script>
@@ -1044,7 +1107,7 @@ function pLoad(f){ if(!f)return; pname=(f.name||pname).replace(/[\\/]/g,"");
   const rd=new FileReader(); rd.onload=e=>{ const b=new Uint8Array(e.target.result); plog.innerHTML="";
     if(fwKind(b)==="ibex"){ plg("That is a controller (IBEX) firmware — loading it in section 1.","w"); buf=b; srcName=pname; renderInspect(buf); refresh(); return; }
     if(fwKind(b)!=="puck"){ pdrop.className="bad"; pgo.disabled=true; plg("✗ Not a Puck (PROTEUS) firmware file.","bad"); return; }
-    pbuf=b; pRender(b); const L=puckLocate(b); const ok=L.waitTicks!==null;
+    pbuf=b; pRender(b); const L=puckLocate(b); const ok=L.waitTicks!==null; $("#pxi").checked=puckXiState(b)==="on";
     pdrop.className=ok?"loaded":"bad"; pgo.disabled=!ok; pgo.textContent=ok?"Patch & download Puck firmware":"Can't patch this Puck version";
     L.issues.forEach(i=>plg("! "+i,"w")); if(ok) plg("Puck sites located — ready.","ok"); };
   rd.readAsArrayBuffer(f); }
@@ -1055,15 +1118,15 @@ pdrop.addEventListener("drop",e=>pLoad(e.dataTransfer.files[0]));
 pticks.addEventListener("input",pHint); pHint();
 document.querySelectorAll("[data-ppreset]").forEach(b=>b.addEventListener("click",()=>{pticks.value=PUCK_PRESETS[b.dataset.ppreset]; pHint();}));
 pgo.onclick=()=>{ if(!pbuf)return; plog.innerHTML="";
-  const n=Math.max(1,Math.min(255,parseInt(pticks.value,10)||1)); const kbd=$("#pkbd").checked, mouse5=$("#pmouse").checked;
-  const r=puckPatch(pbuf,{pollTicks:n,kbd,mouse5});
+  const n=Math.max(1,Math.min(255,parseInt(pticks.value,10)||1)); const kbd=$("#pkbd").checked, mouse5=$("#pmouse").checked, xinput=$("#pxi").checked;
+  const r=puckPatch(pbuf,{pollTicks:n,kbd,mouse5,xinput});
   if(!r.ok){ r.errors.forEach(e=>plg("✗ "+e,"bad")); return; }
   r.log.forEach(([c,m])=>plg("  "+m,c==="ok"?"ok":"w"));
   const v=puckLocate(r.out), vk=puckKbdSite(r.out), vm=puckMouseSite(r.out);
-  if(v.waitTicks!==n||v.header.crcStored!==v.header.crcActual||(vk&&vk.patched!==kbd)||(vm&&(vm.buttons===5)!==mouse5)){plg("  self-check FAILED","bad");return;}
+  if(v.waitTicks!==n||!v.header.sizeOk||v.header.crcStored!==v.header.crcActual||(vk&&vk.patched!==kbd)||(vm&&(vm.buttons===5)!==mouse5)||(puckXiState(r.out)!==null&&(puckXiState(r.out)==="on")!==xinput)){plg("  self-check FAILED","bad");return;}
   plg("  self-check: sites re-located, CRC valid","ok");
-  const base=pname.replace(/(_patched|_stock|_poll\w*?|_kbm|_kbd|_m5)+(?=\.[^.]*$|$)/,""), dot=base.lastIndexOf(".");
-  const tag=(n===99?"_stock":`_poll${n}t`)+(kbd&&mouse5?"_kbm":kbd?"_kbd":mouse5?"_m5":""); const out=dot>0?(base.slice(0,dot)+tag+base.slice(dot)):(base+tag+".fw");
+  const base=pname.replace(/(_patched|_stock|_poll\w*?|_kbm|_kbd|_m5|_xi)+(?=\.[^.]*$|$)/,""), dot=base.lastIndexOf(".");
+  const tag=(n===99?"_stock":`_poll${n}t`)+(kbd&&mouse5?"_kbm":kbd?"_kbd":mouse5?"_m5":"")+(xinput&&puckXiState(r.out)==="on"?"_xi":""); const out=dot>0?(base.slice(0,dot)+tag+base.slice(dot)):(base+tag+".fw");
   const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([r.out],{type:"application/octet-stream"})); a.download=out;
   document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
   plg(`\n✓ Downloaded ${out} — flash it with flash.py (see ⓘ).`,"ok"); pRender(r.out); };

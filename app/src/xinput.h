@@ -23,6 +23,8 @@ void xinput_diag(uint8_t out[8]); /* flags, pad_out, reports taken, class reques
 void xinput_send(const struct controller_report *r, uint32_t extra);
 /* status from a Puck with the XInput patch (radio app data: 0xF7 'X' version flags big small) */
 void xinput_puck_status(const uint8_t *body, size_t len);
+/* a Puck with the XInput patch answered in the last 500 ms */
+bool xinput_puck_answering(void);
 /* XInput active: leave only Steam / QAM in the Steam pad report */
 void xinput_neutral_pad(struct controller_report *r);
 

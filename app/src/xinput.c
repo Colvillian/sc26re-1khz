@@ -461,6 +461,11 @@ void xinput_puck_status(const uint8_t *body, size_t len)
 	}
 }
 
+bool xinput_puck_answering(void)
+{
+	return xi_puck_fresh();
+}
+
 static void xi_puck_stale_check(void)
 {
 	/* no status any more (Puck gone, link switched): the game's rumble must not stay on */
@@ -505,6 +510,21 @@ void xinput_send(const struct controller_report *r, uint32_t extra)
 		if(!puck)
 		{
 			return;
+		}
+		/* no patched Puck answering: the report is only the probe the radio sends once a
+		 * second, made 4 times a second (the radio drops it when not set for 500 ms) */
+		{
+			static int64_t probe_at;
+			int64_t now = k_uptime_get();
+
+			if(!xi_puck_fresh())
+			{
+				if(now - probe_at < 250)
+				{
+					return;
+				}
+				probe_at = now;
+			}
 		}
 	}
 	/* Xbox only: the whole pad; Steam + Xbox: only the Xbox actions */

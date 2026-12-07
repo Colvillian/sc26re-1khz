@@ -110,13 +110,16 @@ static uint8_t state_queued;      /* keyboard / mouse-button reports in the queu
 static int64_t state_left_ms;     /* when the last of them left in a payload */
 static uint8_t last_mouse_buttons_queued;
 static bool latest_input_valid;
-/* Xbox 360 pad for a Puck with sc26re's XInput patch (report 0x70, see xinput.c): in the
- * packets for 30 ms after a change (a replaced packet must not lose it) and every 100 ms */
+/* Xbox 360 pad for a Puck with sc26re's XInput patch (report 0x70, see xinput.c). While the
+ * Puck answers: in the packets for 30 ms after a change (a replaced packet must not lose it),
+ * at most every 2 ms (the bigger packet costs radio time: every packet took the pad report from
+ * ~890 to ~790/s), and every 100 ms. While it does not (Valve's Puck): once a second, as a probe. */
 #define ESB_XINPUT_ID 0x70U
 #define ESB_XINPUT_SIZE 20U
+#define ESB_XINPUT_MIN_US 2000U
 static uint8_t esb_xi_rep[ESB_XINPUT_SIZE];
 static bool esb_xi_valid;
-static uint32_t esb_xi_changed_ms, esb_xi_keep_ms, esb_xi_set_ms;
+static uint32_t esb_xi_changed_ms, esb_xi_keep_ms, esb_xi_set_ms, esb_xi_last_us;
 static uint16_t esb_xi_sent;
 static bool legacy_feature_fallback_pending;
 static struct k_spinlock pending_session_lock;
@@ -566,20 +569,28 @@ static void queue_latest_input(void)
 		{
 			esb_xi_valid = false; /* the Xbox output stopped (pad_out off, cable) */
 		}
-		else if((now - esb_xi_changed_ms < 30U || now - esb_xi_keep_ms >= 100U) &&
-		        payload.length + 3U + ESB_XINPUT_SIZE <= ESB_MAX_PAYLOAD_SIZE)
+		else
 		{
-			/* Valve's Puck drops a report ID it does not know; the patched one takes it */
-			payload.data[payload.length++] = 1U + ESB_XINPUT_SIZE;
-			payload.data[payload.length++] = ESB_REPORT_TLV;
-			payload.data[payload.length++] = ESB_XINPUT_ID;
-			memcpy(&payload.data[payload.length], esb_xi_rep, ESB_XINPUT_SIZE);
-			payload.length += ESB_XINPUT_SIZE;
-			if(now - esb_xi_changed_ms >= 30U)
+			uint32_t now_us = (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+			bool answering = xinput_puck_answering();
+			bool change = answering && now - esb_xi_changed_ms < 30U && now_us - esb_xi_last_us >= ESB_XINPUT_MIN_US;
+			bool keep = now - esb_xi_keep_ms >= (answering ? 100U : 1000U);
+
+			if((change || keep) && payload.length + 3U + ESB_XINPUT_SIZE <= ESB_MAX_PAYLOAD_SIZE)
 			{
-				esb_xi_keep_ms = now;
+				/* Valve's Puck drops a report ID it does not know; the patched one takes it */
+				payload.data[payload.length++] = 1U + ESB_XINPUT_SIZE;
+				payload.data[payload.length++] = ESB_REPORT_TLV;
+				payload.data[payload.length++] = ESB_XINPUT_ID;
+				memcpy(&payload.data[payload.length], esb_xi_rep, ESB_XINPUT_SIZE);
+				payload.length += ESB_XINPUT_SIZE;
+				esb_xi_last_us = now_us;
+				if(!change)
+				{
+					esb_xi_keep_ms = now;
+				}
+				esb_xi_sent++;
 			}
-			esb_xi_sent++;
 		}
 	}
 	k_spin_unlock(&latest_input_lock, key);
