@@ -13,6 +13,13 @@
  * the 20-byte XInput report; the Steam pad report is then neutral apart from
  * the Steam and QAM buttons, so the game does not get the input twice.
  * The descriptors are chosen at power-on: changing pad_out needs a restart.
+ *
+ * Over the Puck (its firmware patched with sc26re's XInput option): the same 20-byte
+ * report rides in the radio packets as report 0x70 (transport_esb.c); the Puck gives it to
+ * Windows on its own Xbox 360 interface and answers with a status (0xF7 'X' version flags
+ * big small; flags bit 0 = Windows reads the pad; the game's rumble motors) on a change and every 200 ms.
+ * Without that status (Valve's Puck, another controller has the pad, nothing reads it)
+ * the Xbox outputs go to the Steam pad, as on a cable without the Xbox driver.
  */
 #include <string.h>
 
@@ -30,6 +37,10 @@
 #include "sc26re_cfg.h"
 #include "xinput.h"
 #include "remap.h"
+
+bool transport_esb_connected(void);
+void transport_esb_set_xinput(const uint8_t rep[20]);
+uint16_t transport_esb_xinput_sent(void);
 
 LOG_MODULE_REGISTER(xinput, LOG_LEVEL_INF);
 
@@ -179,6 +190,18 @@ static bool xi_active; /* pad_out = 1 at power-on */
 static struct k_spinlock xi_lock;
 static uint16_t xi_sent_n, xi_ctrl_n; /* diagnostics: reports the host took, vendor requests seen */
 static int64_t xi_busy_since;          /* when the report now waiting was queued */
+
+/* ---- over the Puck ---- */
+#define XI_PUCK_STATUS_ID 0xF7U
+#define XI_PUCK_STATUS_MAGIC 0x58U /* 'X' */
+#define XI_PUCK_STALE_MS 500
+static int64_t xi_puck_status_at;      /* the last status from the Puck (0: none) */
+static uint8_t xi_puck_flags;
+static uint8_t xi_puck_rumble[2];
+static bool xi_puck_rumbling;
+static uint16_t xi_puck_status_n;      /* diagnostics: status messages received */
+static bool xi_puck_path(void);
+static bool xi_puck_fresh(void);
 
 static int xi_submit_out(struct usbd_class_data *const c_data)
 {
@@ -367,9 +390,21 @@ void xinput_setup(struct usbd_context *ctx, bool on)
 
 void xinput_diag(uint8_t out[8])
 {
+	bool puck = xi_puck_path();
+
 	out[0] = (uint8_t)((xi_active ? 1U : 0U) | (atomic_get(&xi_enabled) ? 2U : 0U) | (xi_cdata ? 4U : 0U) |
-	                   (xinput_live() ? 8U : 0U) | (xi_setup_err ? 16U : 0U));
+	                   (xinput_live() ? 8U : 0U) | (xi_setup_err ? 16U : 0U) | (puck ? 32U : 0U) |
+	                   (puck && xi_puck_fresh() ? 64U : 0U));
 	out[1] = (uint8_t)sc26re_cfg_get(SC26RE_CFG_PAD_OUT);
+	if(puck)
+	{
+		/* over the Puck: reports handed to the radio, status messages from the Puck, rumble */
+		sys_put_le16(transport_esb_xinput_sent(), &out[2]);
+		sys_put_le16(xi_puck_status_n, &out[4]);
+		out[6] = xi_puck_rumble[0];
+		out[7] = xi_puck_rumble[1];
+		return;
+	}
 	sys_put_le16(xi_sent_n, &out[2]);
 	sys_put_le16(xi_ctrl_n, &out[4]);
 	sys_put_le16(xi_msos_n, &out[6]);
@@ -385,9 +420,56 @@ bool xinput_enabled(void)
 	return xi_active && atomic_get(&xi_enabled) != 0;
 }
 
+static bool xi_puck_path(void)
+{
+	/* the Xbox output over the Puck: no USB Xbox interface, the radio link up, pad_out on */
+	return !xinput_enabled() && sc26re_cfg_get(SC26RE_CFG_PAD_OUT) != 0 && transport_esb_connected();
+}
+
+static bool xi_puck_fresh(void)
+{
+	int64_t at = xi_puck_status_at;
+
+	return at != 0 && k_uptime_get() - at < XI_PUCK_STALE_MS;
+}
+
 bool xinput_live(void)
 {
-	return xinput_enabled() && !(atomic_get(&xi_in_busy) && k_uptime_get() - xi_busy_since > 250);
+	if(xinput_enabled())
+	{
+		return !(atomic_get(&xi_in_busy) && k_uptime_get() - xi_busy_since > 250);
+	}
+	return xi_puck_path() && xi_puck_fresh() && (xi_puck_flags & 1U) != 0U;
+}
+
+void xinput_puck_status(const uint8_t *body, size_t len)
+{
+	/* 0xF7 'X' version flags big small (from the patched Puck, radio thread) */
+	if(len < 6U || body[0] != XI_PUCK_STATUS_ID || body[1] != XI_PUCK_STATUS_MAGIC || body[2] < 1U)
+	{
+		return;
+	}
+	xi_puck_flags = body[3];
+	xi_puck_status_at = k_uptime_get();
+	xi_puck_status_n++;
+	if(body[4] != xi_puck_rumble[0] || body[5] != xi_puck_rumble[1] || ((body[4] | body[5]) && !xi_puck_rumbling))
+	{
+		xi_puck_rumble[0] = body[4];
+		xi_puck_rumble[1] = body[5];
+		xi_puck_rumbling = (body[4] | body[5]) != 0U;
+		haptics_xinput_rumble(body[4], body[5]);
+	}
+}
+
+static void xi_puck_stale_check(void)
+{
+	/* no status any more (Puck gone, link switched): the game's rumble must not stay on */
+	if(xi_puck_rumbling && !xi_puck_fresh())
+	{
+		xi_puck_rumbling = false;
+		xi_puck_rumble[0] = xi_puck_rumble[1] = 0U;
+		haptics_xinput_rumble(0, 0);
+	}
 }
 
 static int16_t clamp16(int32_t v)
@@ -414,10 +496,16 @@ void xinput_send(const struct controller_report *r, uint32_t extra)
 	uint8_t rep[XINPUT_REPORT_SIZE] = { 0x00, XINPUT_REPORT_SIZE };
 	struct net_buf *buf;
 	k_spinlock_key_t key;
+	bool puck = false;
 
 	if(!xinput_enabled() || xi_cdata == NULL)
 	{
-		return;
+		xi_puck_stale_check();
+		puck = xi_puck_path();
+		if(!puck)
+		{
+			return;
+		}
 	}
 	/* Xbox only: the whole pad; Steam + Xbox: only the Xbox actions */
 	bool mirror = sc26re_cfg_get(SC26RE_CFG_PAD_OUT) == 1;
@@ -458,6 +546,12 @@ void xinput_send(const struct controller_report *r, uint32_t extra)
 		sys_put_le16((uint16_t)clamp16((mirror ? r->stick_left_y : 0) + xs[0][1]), &rep[8]);
 		sys_put_le16((uint16_t)clamp16((mirror ? r->stick_right_x : 0) + xs[1][0]), &rep[10]);
 		sys_put_le16((uint16_t)clamp16((mirror ? r->stick_right_y : 0) + xs[1][1]), &rep[12]);
+	}
+	if(puck)
+	{
+		/* to the radio: it goes out with the next packets (and again every 100 ms) */
+		transport_esb_set_xinput(rep);
+		return;
 	}
 
 	key = k_spin_lock(&xi_lock);

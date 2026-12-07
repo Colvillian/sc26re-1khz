@@ -48,3 +48,46 @@ fault:
 
     .section .blob, "ax"
     .incbin "../blob.bin"
+
+    TR b3a0,  m_slot_output
+
+    .section .tr_a478, "ax"
+    .thumb_func
+at_a478:
+    mrs   r1, apsr
+    movs  r0, #1
+    b.w   tr_back
+    .section .tr_a366, "ax"
+    .thumb_func
+at_a366:
+    movs  r0, #2
+    movs  r1, #0
+    b.w   tr_back
+
+    .text
+    .global call_tramp
+    .thumb_func
+@ int call_tramp(id, slot, tlv, base): Valve's registers at 0xa472 -> blob's xi_tlv_tramp
+call_tramp:
+    push  {r4-r11, lr}
+    ldr   ip, =saved_sp
+    str   sp, [ip]
+    mov   r4, r1
+    mov   r6, r2
+    mov   r5, r3
+    mov   r8, #0
+    ldr   ip, =0x32390
+    ldr   ip, [ip]
+    bx    ip
+    .thumb_func
+tr_back:
+    ldr   ip, =saved_sp
+    ldr   sp, [ip]
+    ldr   ip, =tr_apsr
+    str   r1, [ip]
+    pop   {r4-r11, pc}
+    .ltorg
+    .bss
+    .global saved_sp, tr_apsr
+saved_sp: .word 0
+tr_apsr:  .word 0

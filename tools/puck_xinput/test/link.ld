@@ -13,6 +13,9 @@ SECTIONS {
   .tr_200ce 0x200ce : { KEEP(*(.tr_200ce)) }
   .tr_2011a 0x2011a : { KEEP(*(.tr_2011a)) }
   .tr_235d0 0x235d0 : { KEEP(*(.tr_235d0)) }
+  .tr_a366 0xa366 : { KEEP(*(.tr_a366)) }
+  .tr_a478 0xa478 : { KEEP(*(.tr_a478)) }
+  .tr_b3a0 0xb3a0 : { KEEP(*(.tr_b3a0)) }
   .blob 0x32380 : { KEEP(*(.blob)) }
   .text 0x34000 : { *(.text*) *(.rodata*) }
   .data 0x38000 : { *(.data*) }

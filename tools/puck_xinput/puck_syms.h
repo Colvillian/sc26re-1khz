@@ -34,3 +34,6 @@ struct k_work;
 #define PUCK_ERRNO_TLS_OFFSET 0xc
 /* struct usbd_class_data of "cdc_acm_0" (RAM, .data) */
 #define PUCK_CDC_CLASS_DATA ((struct usbd_class_data *)0x2000937cu)
+/* Valve's "host output report for this slot" (0xb3a0): queues it to the controller as
+ * radio app data type 5 (what the controller plays as haptics); 0 or -EAGAIN (not connected) */
+#define P_slot_output PUCK_FN(0xb3a0, int (*)(void *, const uint8_t *, uint32_t))

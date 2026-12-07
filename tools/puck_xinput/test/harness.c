@@ -90,12 +90,34 @@ struct net_buf *m_ep_buf_alloc(const struct usbd_class_data *cd, uint8_t ep, siz
 	nb_i = (nb_i + 1) & 3;
 	return b;
 }
+static uint8_t last_enq_data[32];
+static int last_enq_len;
+static struct net_buf *last_enq_buf;
 int m_ep_enqueue(const struct usbd_class_data *cd, struct net_buf *b)
 {
 	enq_n++;
 	last_enq_ep = ((struct udc_buf_info *)net_buf_user_data(b))->ep;
+	last_enq_len = b->len;
+	last_enq_buf = b;
+	memcpy(last_enq_data, b->data, b->len < 32 ? b->len : 32);
 	return cd == CDATA ? 0 : -1;
 }
+static int slot_out_n;
+static void *slot_out_slot;
+static uint8_t slot_out_msg[8];
+static uint32_t slot_out_len;
+int m_slot_output(void *slot, const uint8_t *buf, uint32_t len)
+{
+	slot_out_n++;
+	slot_out_slot = slot;
+	slot_out_len = len;
+	memcpy(slot_out_msg, buf, len < 8 ? len : 8);
+	return 0;
+}
+static volatile uint32_t fake_rtc;
+static void advance_ms(uint32_t ms) { fake_rtc = (fake_rtc + ms * 32768u / 1000u) & 0xffffffu; }
+extern int call_tramp(uint32_t id, void *slot, uint8_t *tlv, uint8_t *base);
+extern uint32_t tr_apsr;
 void m_net_buf_unref(struct net_buf *b) { (void)b; unref_n++; }
 void *m_add_mem(struct net_buf_simple *s, const void *src, size_t n)
 {
@@ -112,7 +134,15 @@ uintptr_t m_read_tp(void) { return (uintptr_t)tls; }
 
 /* ---- helpers ---- */
 static const uintptr_t *entry = (const uintptr_t *)0x32380u;
-static int boot(void) { return ((int (*)(void))entry[0])(); }
+static int boot(void)
+{
+	int r = ((int (*)(void))entry[0])();
+	void *st = ((void *(*)(void))entry[2])();
+
+	CHECK(*(uint32_t *)st == 0x40011504u || r == 0x55); /* the blob reads RTC1 */
+	*(volatile uint32_t **)st = &fake_rtc;
+	return r;
+}
 static int hook(void) { return ((int (*)(struct usbd_context *, struct usbd_desc_node *))entry[1])(ctx_fake, &valve_ext); }
 
 static void reset_world(void)
@@ -124,7 +154,7 @@ static void reset_world(void)
 	*(const struct usbd_cctx_vendor_req **)&CDATA->v_reqs = NULL;
 	CDATA->priv = (void *)0x24230;
 	add_desc_ret = 0;
-	add_desc_n = bcd_n = msg_reg_n = sched_n = reboot_n = shell_n = enq_n = unref_n = init_dw_n = 0;
+	add_desc_n = bcd_n = msg_reg_n = sched_n = reboot_n = shell_n = enq_n = unref_n = init_dw_n = slot_out_n = 0;
 	msg_cb = NULL;
 	work_handler = NULL;
 	memset((void *)0x2001fc00, 0xa5, 0x300); /* the blob must not rely on RAM contents */
@@ -161,7 +191,7 @@ static struct usb_setup_packet setup(uint8_t bm, uint8_t req, uint16_t val, uint
 void harness_main(void)
 {
 	puts_("Puck XInput blob test\n");
-	CHECK(entry[3] == 0x58494E31u);
+	CHECK(entry[3] == 0x58494E32u);
 	valve_ext.bDescriptorType = USB_DESC_BOS;
 	valve_ext.bLength = 7;
 
@@ -271,10 +301,13 @@ void harness_main(void)
 		CHECK(api->control_to_dev(CDATA, &s, NULL) == 0);
 	}
 	/* SET_CONFIGURATION */
-	enq_n = 0;
+	enq_n = sched_n = 0;
 	api->enable(CDATA);
 	CHECK(GUARD == 0x58490000u);
-	CHECK(enq_n == 1 && last_enq_ep == 0x02);
+	CHECK(sched_n == 1); /* the owner tick starts */
+	CHECK(enq_n == 2 && last_enq_ep == 0x83 && last_enq_len == 20 && last_enq_data[1] == 20 &&
+	      last_enq_data[2] == 0); /* OUT buffer, then the pad at rest */
+	CHECK(api->request(CDATA, last_enq_buf, 0) == 0);
 	/* transfers */
 	{
 		struct net_buf *b = m_ep_buf_alloc(CDATA, 0x02, 32);
@@ -288,11 +321,11 @@ void harness_main(void)
 		enq_n = unref_n = 0;
 		CHECK(api->request(CDATA, b, 0) == 0 && unref_n == 1 && enq_n == 0);
 	}
-	/* the guard work after a good enumeration does nothing */
+	/* the guard work after a good enumeration is the owner tick: no restart */
 	sched_n = reboot_n = 0;
 	send_msg(USBD_MSG_RESET);
 	work_handler(NULL);
-	CHECK(reboot_n == 0 && sched_n == 0);
+	CHECK(reboot_n == 0 && sched_n == 1);
 	api->disable(CDATA);
 	{
 		struct net_buf *b = m_ep_buf_alloc(CDATA, 0x02, 32);
@@ -360,6 +393,151 @@ void harness_main(void)
 	reset_world();
 	GUARD = 0x58490007u;
 	CHECK(boot() == 0x55 && GUARD == 0x58498000u);
+
+	/* ===== 7. step 2: reports 0x70 from the radio, rumble and status back ===== */
+	reset_world();
+	GUARD = 0;
+	fake_rtc = 0xfff000u; /* close to the 24-bit wrap */
+	CHECK(boot() == 0 && hook() == 0);
+	api = CDATA->api;
+	CHECK(api->init(CDATA) == 0);
+	d = api->get_desc(CDATA, USBD_SPEED_FS);
+	((struct usb_ep_descriptor *)d[2])->bEndpointAddress = 0x81;
+	((struct usb_ep_descriptor *)d[3])->bEndpointAddress = 0x01;
+	{
+		static uint8_t slotA[16], slotB[16];
+		uint8_t tlv[2 + 21], base[1];
+		uint8_t rep[21] = { 0x70, 0x00, 0x14, 0x10, 0x00, 0xff, 0x00, 0x34, 0x12 };
+		void (*xi_tlv_fn)(void *, const uint8_t *, uint32_t);
+		const uint8_t *in_buf;
+
+		(void)base;
+		/* before SET_CONFIGURATION nothing goes to USB, nothing to the controller */
+		enq_n = slot_out_n = 0;
+		tlv[0] = 21; tlv[1] = 6; memcpy(&tlv[2], rep, 21);
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2); /* handled: on to the next TLV */
+		CHECK(enq_n == 0);
+		CHECK(slot_out_n == 1 && slot_out_slot == slotA && slot_out_len == 6 && slot_out_msg[0] == 0xF7 &&
+		      slot_out_msg[1] == 0x58 && slot_out_msg[2] == 1 && slot_out_msg[3] == 0); /* owner told: not read (not configured) */
+		/* other IDs go on as before, with the flags of "cmp r0, #0x41" */
+		tlv[2] = 0x41;
+		CHECK(call_tramp(0x41, slotA, tlv, tlv) == 1 && (tr_apsr & (1u << 30)));
+		tlv[2] = 0x42;
+		CHECK(call_tramp(0x42, slotA, tlv, tlv) == 1 && !(tr_apsr & (1u << 30)));
+		tlv[2] = 0x70;
+
+		enq_n = 0;
+		api->enable(CDATA);
+		CHECK(enq_n == 2 && last_enq_ep == 0x81 && last_enq_len == 20 && memcmp(last_enq_data, &rep[1], 20) == 0);
+		in_buf = (const uint8_t *)last_enq_buf;
+		(void)in_buf;
+		struct net_buf *inb = last_enq_buf;
+		/* the same report again while the first waits: nothing new */
+		enq_n = slot_out_n = 0;
+		advance_ms(10);
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && enq_n == 0);
+		/* a changed one waits for the endpoint */
+		tlv[3 + 3] = 0x20; /* A -> B button */
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && enq_n == 0);
+		CHECK(api->request(CDATA, inb, 0) == 0); /* the host took the first */
+		CHECK(enq_n == 1 && last_enq_ep == 0x81 && last_enq_data[3] == 0x20);
+		inb = last_enq_buf;
+		enq_n = 0;
+		CHECK(api->request(CDATA, inb, 0) == 0 && enq_n == 0); /* nothing newer */
+		/* the same report later: not sent again */
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && enq_n == 0);
+		/* another controller while the first one sends: ignored */
+		tlv[3 + 3] = 0x40;
+		enq_n = slot_out_n = 0;
+		CHECK(call_tramp(0x70, slotB, tlv, tlv) == 2 && enq_n == 0 && slot_out_n == 0);
+		/* rumble from the game (OUT endpoint) -> status to the owner at once */
+		{
+			struct net_buf *ob = m_ep_buf_alloc(CDATA, 0x01, 32);
+			static const uint8_t rum[8] = { 0x00, 0x08, 0x00, 0xC0, 0x40, 0, 0, 0 };
+			memcpy(ob->data, rum, 8);
+			ob->len = 8;
+			slot_out_n = enq_n = 0;
+			CHECK(api->request(CDATA, ob, 0) == 0);
+			CHECK(slot_out_n == 1 && slot_out_slot == slotA && slot_out_msg[3] == 1 && slot_out_msg[4] == 0xC0 &&
+			      slot_out_msg[5] == 0x40);
+			CHECK(enq_n == 1 && last_enq_ep == 0x01); /* next OUT buffer */
+			/* the same rumble again: no extra status within 200 ms */
+			ob = m_ep_buf_alloc(CDATA, 0x01, 32);
+			memcpy(ob->data, rum, 8);
+			ob->len = 8;
+			slot_out_n = 0;
+			CHECK(api->request(CDATA, ob, 0) == 0 && slot_out_n == 0);
+			/* SET_REPORT rumble (control) */
+			struct usb_setup_packet s = setup(0x21, 0x09, 0x0200, 0, 8);
+			struct net_buf *cb = ctl_buf(64);
+			static const uint8_t stop[8] = { 0x00, 0x08, 0x00, 0x00, 0x00, 0, 0, 0 };
+			memcpy(cb->data, stop, 8);
+			cb->len = 8;
+			CHECK(api->control_to_dev(CDATA, &s, cb) == 0);
+			CHECK(slot_out_n == 1 && slot_out_msg[4] == 0 && slot_out_msg[5] == 0);
+		}
+		/* periodic status while the owner sends: every 200 ms */
+		slot_out_n = 0;
+		advance_ms(150);
+		tlv[3 + 3] = 0x20;
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && slot_out_n == 0);
+		advance_ms(60);
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && slot_out_n == 1 && slot_out_msg[3] == 1);
+		/* GET_REPORT: the pad now */
+		{
+			struct usb_setup_packet s = setup(0xA1, 0x01, 0x0100, 0, 20);
+			struct net_buf *b = ctl_buf(64);
+			CHECK(api->control_to_host(CDATA, &s, b) == 0 && b->len == 20 && b->data[3] == 0x20 && b->data[7] == 0x12);
+		}
+		/* the host stops reading: after 250 ms the status says so */
+		tlv[3 + 3] = 0x80;
+		enq_n = 0;
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && enq_n == 1); /* queued, never taken */
+		advance_ms(300);
+		slot_out_n = 0;
+		work_handler(NULL); /* the tick */
+		CHECK(slot_out_n == 1 && slot_out_msg[3] == 0);
+		CHECK(api->request(CDATA, last_enq_buf, 0) == 0); /* it was taken after all */
+		slot_out_n = 0;
+		work_handler(NULL);
+		CHECK(slot_out_n == 1 && slot_out_msg[3] == 1); /* live again: flags changed */
+		/* the owner stops sending: after 1 s the pad goes to rest and another controller can have it */
+		advance_ms(1000);
+		enq_n = sched_n = 0;
+		work_handler(NULL);
+		CHECK(sched_n == 1 && last_ticks == 200 * 32768 / 1000 + (200 * 32768 % 1000 ? 1 : 0));
+		CHECK(enq_n == 1 && last_enq_data[0] == 0 && last_enq_data[1] == 20 && last_enq_data[3] == 0 &&
+		      last_enq_data[8] == 0);
+		CHECK(api->request(CDATA, last_enq_buf, 0) == 0);
+		slot_out_n = enq_n = 0;
+		tlv[3 + 3] = 0x40;
+		CHECK(call_tramp(0x70, slotB, tlv, tlv) == 2 && enq_n == 1 && last_enq_data[3] == 0x40);
+		CHECK(slot_out_n == 1 && slot_out_slot == slotB && slot_out_msg[3] == 1);
+		/* malformed: short or another ID through the C entry */
+		xi_tlv_fn = NULL;
+		(void)xi_tlv_fn;
+		tlv[0] = 10;
+		enq_n = slot_out_n = 0;
+		advance_ms(5);
+		tlv[3 + 3] = 0x10;
+		CHECK(call_tramp(0x70, slotB, tlv, tlv) == 2 && enq_n == 0 && slot_out_n == 0);
+		tlv[0] = 21;
+		/* host disables the configuration: no USB transfers */
+		api->disable(CDATA);
+		enq_n = 0;
+		CHECK(call_tramp(0x70, slotB, tlv, tlv) == 2 && enq_n == 0);
+	}
+
+	/* ===== 8. fallback (Valve's layout): reports 0x70 are dropped as before ===== */
+	reset_world();
+	GUARD = 0x58498000u;
+	CHECK(boot() == 0x55);
+	{
+		static uint8_t slotA[16];
+		uint8_t tlv[2 + 21] = { 21, 6, 0x70 };
+		enq_n = slot_out_n = 0;
+		CHECK(call_tramp(0x70, slotA, tlv, tlv) == 2 && enq_n == 0 && slot_out_n == 0);
+	}
 
 	/* the blob's RAM stays inside its 768 bytes */
 	CHECK((uintptr_t)bos >= 0x2001fc00u && (uintptr_t)bos < 0x2001ff00u);

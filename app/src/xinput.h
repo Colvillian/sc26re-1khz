@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct controller_report;
@@ -20,6 +21,8 @@ bool xinput_live(void);
 void xinput_diag(uint8_t out[8]); /* flags, pad_out, reports taken, class requests, MS OS 2.0 reads */
 /* send the final pad state as an Xbox 360 report (only when it changed) */
 void xinput_send(const struct controller_report *r, uint32_t extra);
+/* status from a Puck with the XInput patch (radio app data: 0xF7 'X' version flags big small) */
+void xinput_puck_status(const uint8_t *body, size_t len);
 /* XInput active: leave only Steam / QAM in the Steam pad report */
 void xinput_neutral_pad(struct controller_report *r);
 

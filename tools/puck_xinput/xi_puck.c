@@ -17,10 +17,18 @@
  * reach SET_CONFIGURATION. After two such boots the Puck starts exactly like
  * Valve's firmware (CDC console, no XInput) until it loses power.
  *
+ * Step 2 (data): the controller (sc26re) adds a report 0x70 (the 20-byte XInput report) to its
+ * radio packets while the Xbox pad output is on; Valve's firmware drops report IDs it does not
+ * know, this code takes 0x70 there (the first slot that sends one owns the pad until it stops for
+ * a second) and sends it on interface 0. Back to that controller, as a host output report
+ * (Valve's own path to the controller's haptics): 0xF7 'X' version flags big small, the game's rumble
+ * and whether Windows reads the pad (flags bit 0), on a change and every 200 ms.
+ *
  * Hooks in Valve's image (see patch_puck.py):
  *   - init table: the shell-on-CDC SYS_INIT entry -> xi_boot_init()
  *   - the usbd_add_descriptor() call for the USB 2.0 extension -> xi_add_desc_hook()
  *   - the libc heap ends 768 bytes lower; this code's RAM lives there
+ *   - the radio report filter, at "cmp r0, #0x41": report 0x70 -> xi_tlv() (xi_tlv_tramp)
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -48,6 +56,16 @@
 #define XI_GUARD_ATTEMPTS 0x00ffu
 #define XI_MAX_ATTEMPTS 2U
 #define XI_CONFIG_TIMEOUT_MS 15000
+#define XI_REPORT_ID 0x70U
+#define XI_REPORT_SIZE 20U
+#define XI_STATUS_ID 0xF7U
+#define XI_STATUS_MAGIC 0x58U /* 'X' */
+#define XI_STATUS_VERSION 1U
+#define XI_OWNER_TIMEOUT_MS 1000U
+#define XI_STATUS_EVERY_MS 200U
+#define XI_TICK_MS 200
+#define XI_LIVE_BUSY_MS 250U
+#define XI_RTC1_COUNTER ((volatile uint32_t *)0x40011504u) /* 32768 Hz, 24 bits: the kernel's clock */
 
 enum xi_mode { XI_MODE_OFF = 0, XI_MODE_ON = 1, XI_MODE_FALLBACK = 2 };
 
@@ -129,6 +147,7 @@ static const struct xi_bos xi_bos = {
 
 static struct
 {
+	volatile uint32_t *clock; /* first: the emulator test points it at its own counter */
 	uint32_t mode;
 	struct xi_desc desc;
 	struct xi_msos msos;
@@ -145,6 +164,19 @@ static struct
 	uint16_t ctrl_reqs;
 	uint16_t out_reports;
 	uint16_t in_reports;
+	/* step 2 */
+	void *owner;                      /* Valve's slot context of the controller that feeds the pad */
+	uint32_t owner_ms;                /* its last report 0x70 (RTC1 count, as all *_ms here) */
+	uint32_t status_ms;               /* the last status sent to it */
+	uint32_t busy_ms;                 /* the IN report waiting since */
+	uint32_t pending;                 /* a newer report waits for the IN endpoint */
+	uint8_t rep[XI_REPORT_SIZE];      /* the pad as the controller made it */
+	uint8_t sent[XI_REPORT_SIZE];     /* the last report handed to USB */
+	uint8_t sent_valid;
+	uint8_t rumble[2];                /* big, small (from the game) */
+	uint8_t status_flags;             /* as last sent */
+	uint16_t tlv_reports;
+	uint16_t status_sent;
 } xi;
 
 static const uint8_t xi_vreq_codes[] = { 0x01 };
@@ -173,6 +205,18 @@ static void buf_add(struct net_buf *buf, const void *src, size_t len, size_t wle
 		n = buf_room(buf);
 	}
 	P_net_buf_simple_add_mem(&buf->b, src, n);
+}
+
+/* RTC1 (the kernel's clock) counts 32768 per second in 24 bits and wraps after 512 s: times are
+ * kept as its raw count and compared as differences modulo 2^24 */
+static uint32_t xi_now_ms(void)
+{
+	return *xi.clock & 0x00ffffffu;
+}
+
+static uint32_t xi_ms_since(uint32_t then)
+{
+	return (((xi_now_ms() - then) & 0x00ffffffu) * 125U) >> 12; /* ticks * 1000 / 32768 */
 }
 
 static void xi_guard_set(uint32_t v)
@@ -215,6 +259,129 @@ static int xi_submit_out(struct usbd_class_data *const c_data)
 	return 0;
 }
 
+static bool xi_cas(volatile uint32_t *p, uint32_t from, uint32_t to)
+{
+	uint32_t f = from;
+
+	return __atomic_compare_exchange_n(p, &f, to, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+/* hand the newest report to the IN endpoint, if it changed and the endpoint is free */
+static void xi_kick(void)
+{
+	uint8_t rep[XI_REPORT_SIZE];
+	struct net_buf *buf;
+	unsigned int key;
+
+	if(!xi.enabled || xi.cdata == NULL)
+	{
+		return;
+	}
+	xi.pending = 1;
+	if(!xi_cas(&xi.in_busy, 0, 1))
+	{
+		return; /* the completion sends it */
+	}
+	xi.pending = 0;
+	key = irq_lock();
+	memcpy(rep, xi.rep, sizeof(rep));
+	if(xi.sent_valid && memcmp(rep, xi.sent, sizeof(rep)) == 0)
+	{
+		irq_unlock(key);
+		xi.in_busy = 0;
+		return;
+	}
+	memcpy(xi.sent, rep, sizeof(rep));
+	xi.sent_valid = 1;
+	irq_unlock(key);
+	xi.busy_ms = xi_now_ms();
+	buf = P_usbd_ep_buf_alloc(xi.cdata, xi.desc.in_ep.bEndpointAddress, XI_REPORT_SIZE);
+	if(buf == NULL)
+	{
+		xi.sent_valid = 0;
+		xi.in_busy = 0;
+		return;
+	}
+	P_net_buf_simple_add_mem(&buf->b, rep, sizeof(rep));
+	if(P_usbd_ep_enqueue(xi.cdata, buf) != 0)
+	{
+		P_net_buf_unref(buf);
+		xi.sent_valid = 0;
+		xi.in_busy = 0;
+	}
+}
+
+static uint8_t xi_live_flags(void)
+{
+	bool stuck = xi.in_busy && xi_ms_since(xi.busy_ms) > XI_LIVE_BUSY_MS;
+
+	return (xi.enabled && !stuck) ? 1U : 0U;
+}
+
+/* to the owning controller: rumble and whether the pad is read (Valve's host output path) */
+static void xi_status(bool force)
+{
+	void *owner = xi.owner;
+	uint8_t flags = xi_live_flags();
+	uint8_t msg[6];
+
+	if(owner == NULL)
+	{
+		return;
+	}
+	if(!force && flags == xi.status_flags && xi_ms_since(xi.status_ms) < XI_STATUS_EVERY_MS)
+	{
+		return;
+	}
+	msg[0] = XI_STATUS_ID;
+	msg[1] = XI_STATUS_MAGIC;
+	msg[2] = XI_STATUS_VERSION;
+	msg[3] = flags;
+	msg[4] = xi.rumble[0];
+	msg[5] = xi.rumble[1];
+	xi.status_flags = flags;
+	xi.status_ms = xi_now_ms();
+	if(P_slot_output(owner, msg, sizeof(msg)) == 0)
+	{
+		xi.status_sent++;
+	}
+}
+
+static void xi_rumble(uint8_t big, uint8_t small)
+{
+	bool changed = big != xi.rumble[0] || small != xi.rumble[1];
+
+	xi.rumble[0] = big;
+	xi.rumble[1] = small;
+	xi_status(changed);
+}
+
+/* report 0x70 from a controller (radio thread), from xi_tlv_tramp */
+void xi_tlv(void *slot, const uint8_t *rep, uint32_t len)
+{
+	unsigned int key;
+
+	if(xi.mode != XI_MODE_ON || len < 1U + XI_REPORT_SIZE || rep[0] != XI_REPORT_ID || slot == NULL)
+	{
+		return;
+	}
+	key = irq_lock();
+	if(xi.owner != NULL && xi.owner != slot && xi_ms_since(xi.owner_ms) < XI_OWNER_TIMEOUT_MS)
+	{
+		irq_unlock(key);
+		return; /* another controller has the pad */
+	}
+	bool new_owner = xi.owner != slot;
+
+	xi.owner = slot;
+	xi.owner_ms = xi_now_ms();
+	memcpy(xi.rep, &rep[1], XI_REPORT_SIZE);
+	irq_unlock(key);
+	xi.tlv_reports++;
+	xi_kick();
+	xi_status(new_owner);
+}
+
 static int xi_request(struct usbd_class_data *const c_data, struct net_buf *const buf, const int err)
 {
 	struct udc_buf_info *bi = (struct udc_buf_info *)net_buf_user_data(buf);
@@ -222,15 +389,27 @@ static int xi_request(struct usbd_class_data *const c_data, struct net_buf *cons
 
 	if(ep == xi.desc.out_ep.bEndpointAddress && err == 0)
 	{
-		xi.out_reports++; /* rumble / LED from the game: passed to the controller in step 2 */
+		xi.out_reports++;
+		if(buf->len >= 5U && buf->data[0] == 0x00U && buf->data[1] == 0x08U)
+		{
+			xi_rumble(buf->data[3], buf->data[4]); /* big (left), small (right) motor */
+		}
 	}
 	P_net_buf_unref(buf);
 	if(ep == xi.desc.in_ep.bEndpointAddress)
 	{
-		xi.in_busy = 0;
 		if(err == 0)
 		{
 			xi.in_reports++;
+		}
+		else
+		{
+			xi.sent_valid = 0; /* send it again */
+		}
+		xi.in_busy = 0;
+		if(xi.pending)
+		{
+			xi_kick();
 		}
 	}
 	else if(ep == xi.desc.out_ep.bEndpointAddress && xi.enabled && err != -ECONNABORTED)
@@ -266,18 +445,22 @@ static void xi_enable(struct usbd_class_data *const c_data)
 	xi_fix_xusb();
 	xi.in_busy = 0;
 	xi.enabled = 1;
+	xi.sent_valid = 0;
 	if(!xi.configured)
 	{
 		xi.configured = 1;
 		xi_guard_set(0); /* enumeration worked: the next boot starts with XInput again */
+		P_k_work_schedule(&xi.guard_work, K_MSEC(XI_TICK_MS)); /* now the owner tick */
 	}
 	(void)xi_submit_out(c_data);
+	xi_kick();
 }
 
 static void xi_disable(struct usbd_class_data *const c_data)
 {
 	(void)c_data;
 	xi.enabled = 0;
+	xi.in_busy = 0; /* the stack cancels what was queued */
 }
 
 static int xi_init(struct usbd_class_data *c_data)
@@ -316,8 +499,11 @@ static int xi_control_to_host(struct usbd_class_data *c_data, const struct usb_s
 	}
 	if(setup->RequestType.type == USB_REQTYPE_TYPE_CLASS && setup->bRequest == 0x01U)
 	{
-		static const uint8_t rep[20] = { 0x00, 0x14 }; /* GET_REPORT: neutral pad */
+		uint8_t rep[XI_REPORT_SIZE]; /* GET_REPORT: the pad now */
+		unsigned int key = irq_lock();
 
+		memcpy(rep, xi.rep, sizeof(rep));
+		irq_unlock(key);
 		buf_add(buf, rep, sizeof(rep), setup->wLength);
 		return 0;
 	}
@@ -329,10 +515,14 @@ static int xi_control_to_dev(struct usbd_class_data *c_data, const struct usb_se
                              const struct net_buf *const buf)
 {
 	(void)c_data;
-	(void)setup;
-	(void)buf;
 	xi.ctrl_reqs++;
-	return 0; /* SET_REPORT (rumble), SET_CONTROL, SET_BIND_INFO: accepted */
+	/* HID-style SET_REPORT (21 09): output data as on the OUT endpoint (rumble) */
+	if(setup->RequestType.type == USB_REQTYPE_TYPE_CLASS && setup->bRequest == 0x09U && buf != NULL &&
+	   buf->len >= 5U && buf->data[0] == 0x00U && buf->data[1] == 0x08U)
+	{
+		xi_rumble(buf->data[3], buf->data[4]);
+	}
+	return 0; /* SET_CONTROL, SET_BIND_INFO: accepted */
 }
 
 static const struct usbd_class_api xi_api = {
@@ -352,6 +542,27 @@ static void xi_guard_work(struct k_work *work)
 	(void)work;
 	if(xi.configured)
 	{
+		/* owner tick: a controller that stopped sending (off, out of range, Xbox output off)
+		 * leaves the pad at rest; the live flag follows the host */
+		unsigned int key = irq_lock();
+		bool release = xi.owner != NULL && xi_ms_since(xi.owner_ms) >= XI_OWNER_TIMEOUT_MS;
+
+		if(release)
+		{
+			xi.owner = NULL;
+			memset(xi.rep, 0, sizeof(xi.rep));
+			xi.rep[1] = XI_REPORT_SIZE;
+		}
+		irq_unlock(key);
+		if(release)
+		{
+			xi_kick();
+		}
+		else
+		{
+			xi_status(false);
+		}
+		P_k_work_schedule(&xi.guard_work, K_MSEC(XI_TICK_MS));
 		return;
 	}
 	if(xi.suspended && !xi.reset_seen)
@@ -394,6 +605,8 @@ int xi_boot_init(void)
 	bool fallback = false;
 
 	memset(&xi, 0, sizeof(xi));
+	xi.clock = XI_RTC1_COUNTER;
+	xi.rep[1] = XI_REPORT_SIZE;
 	if((g & XI_GUARD_MASK) == XI_GUARD_MAGIC)
 	{
 		attempts = g & XI_GUARD_ATTEMPTS;
@@ -451,6 +664,9 @@ const void *xi_state(void)
 	return &xi;
 }
 
-__attribute__((section(".entry"), used)) const uintptr_t xi_entry[4] = {
-	(uintptr_t)xi_boot_init, (uintptr_t)xi_add_desc_hook, (uintptr_t)xi_state, 0x58494E31u /* "XIN1" */
+extern void xi_tlv_tramp(void);
+
+__attribute__((section(".entry"), used)) const uintptr_t xi_entry[6] = {
+	(uintptr_t)xi_boot_init, (uintptr_t)xi_add_desc_hook, (uintptr_t)xi_state, 0x58494E32u /* "XIN2" */,
+	(uintptr_t)xi_tlv_tramp, 0
 };

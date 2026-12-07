@@ -10,6 +10,7 @@
 #include "controller.h"
 #include "esb_backend.h"
 #include "haptics.h"
+#include "xinput.h"
 #include "lizard.h"
 #include "sdl/controller_constants.h"
 #include "sdl/controller_structs.h"
@@ -109,6 +110,14 @@ static uint8_t state_queued;      /* keyboard / mouse-button reports in the queu
 static int64_t state_left_ms;     /* when the last of them left in a payload */
 static uint8_t last_mouse_buttons_queued;
 static bool latest_input_valid;
+/* Xbox 360 pad for a Puck with sc26re's XInput patch (report 0x70, see xinput.c): in the
+ * packets for 30 ms after a change (a replaced packet must not lose it) and every 100 ms */
+#define ESB_XINPUT_ID 0x70U
+#define ESB_XINPUT_SIZE 20U
+static uint8_t esb_xi_rep[ESB_XINPUT_SIZE];
+static bool esb_xi_valid;
+static uint32_t esb_xi_changed_ms, esb_xi_keep_ms, esb_xi_set_ms;
+static uint16_t esb_xi_sent;
 static bool legacy_feature_fallback_pending;
 static struct k_spinlock pending_session_lock;
 static struct esb_pending_session pending_session;
@@ -444,6 +453,26 @@ static void channel_map_work_handler(struct k_work *work)
 
 K_WORK_DEFINE(channel_map_work, channel_map_work_handler);
 
+void transport_esb_set_xinput(const uint8_t rep[ESB_XINPUT_SIZE])
+{
+	k_spinlock_key_t key = k_spin_lock(&latest_input_lock);
+	uint32_t now = k_uptime_get_32();
+
+	if(!esb_xi_valid || memcmp(esb_xi_rep, rep, ESB_XINPUT_SIZE) != 0)
+	{
+		memcpy(esb_xi_rep, rep, ESB_XINPUT_SIZE);
+		esb_xi_valid = true;
+		esb_xi_changed_ms = now;
+	}
+	esb_xi_set_ms = now;
+	k_spin_unlock(&latest_input_lock, key);
+}
+
+uint16_t transport_esb_xinput_sent(void)
+{
+	return esb_xi_sent;
+}
+
 static void queue_latest_input(void)
 {
 	struct valve_esb_payload payload;
@@ -528,6 +557,30 @@ static void queue_latest_input(void)
 		memcpy(&payload.data[payload.length], &latest_input_42.data[1], latest_input_42.length - 1);
 		payload.length += latest_input_42.length - 1;
 		report_included = true;
+	}
+	if(esb_xi_valid && (report_included || queued_reports_included != 0U))
+	{
+		uint32_t now = k_uptime_get_32();
+
+		if(now - esb_xi_set_ms > 500U)
+		{
+			esb_xi_valid = false; /* the Xbox output stopped (pad_out off, cable) */
+		}
+		else if((now - esb_xi_changed_ms < 30U || now - esb_xi_keep_ms >= 100U) &&
+		        payload.length + 3U + ESB_XINPUT_SIZE <= ESB_MAX_PAYLOAD_SIZE)
+		{
+			/* Valve's Puck drops a report ID it does not know; the patched one takes it */
+			payload.data[payload.length++] = 1U + ESB_XINPUT_SIZE;
+			payload.data[payload.length++] = ESB_REPORT_TLV;
+			payload.data[payload.length++] = ESB_XINPUT_ID;
+			memcpy(&payload.data[payload.length], esb_xi_rep, ESB_XINPUT_SIZE);
+			payload.length += ESB_XINPUT_SIZE;
+			if(now - esb_xi_changed_ms >= 30U)
+			{
+				esb_xi_keep_ms = now;
+			}
+			esb_xi_sent++;
+		}
 	}
 	k_spin_unlock(&latest_input_lock, key);
 	if(feature_len == 0 && !write_included && !report_included && queued_reports_included == 0)
@@ -1094,6 +1147,12 @@ static bool handle_host_poll(const struct valve_esb_payload *payload)
 			}
 			case ESB_APP_HAPTICS:
 			{
+				if(body_len >= 6U && body[0] == 0xF7U && body[1] == 0x58U)
+				{
+					/* status of the Xbox pad on a Puck with sc26re's XInput patch */
+					xinput_puck_status(body, body_len);
+					break;
+				}
 				/* A haptic report that cannot be played (queue full, unknown id) must not
 				 * drop the rest of the packet: a stop right behind it would be lost and
 				 * the motors kept running. The packet itself was received fine. */

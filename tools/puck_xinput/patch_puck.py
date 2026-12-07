@@ -31,10 +31,21 @@ CHECKS = [
     (0x0FE2C, '00ff0120'),        # libc heap end literal 0x2001ff00
     (0x18E5C, '06f0ddfe'),              # bl usbd_add_descriptor (USB 2.0 extension)
     (0x2419C, 'b5e10000'),        # init table entry: enable_shell_uart
+    (0xA472, '412815f80820'),     # radio report filter: cmp r0,#0x41 ; ldrb.w r2,[r5,r8]
+    (0xA44E, 'b078a0f16003'),     # ... ldrb r0,[r6,#2] (report ID) ; sub.w r3,r0,#0x60
+    (0xA366, '15f80830'),         # ... next TLV: ldrb.w r3,[r5,r8]
+    (0xB3A0, 'f0b500f5'),         # host output report -> controller (haptics app data)
     (0x31698, '447c0200'),        # .data image: usbd_class_data "cdc_acm_0" -> name
     (0x316A0, 'c0930020'),        # ... -> api (RAM 0x200093c0)
     (0x316A4, '00000000'),        # ... -> v_reqs
 ]
+
+
+def bw(src, dst):
+    b = bytearray(bl(src, dst))
+    hw2 = struct.unpack_from('<H', b, 2)[0] & ~0x4000  # BL (11x1) -> B.W T4 (10x1)
+    struct.pack_into('<H', b, 2, hw2)
+    return bytes(b)
 
 
 def bl(src, dst):
@@ -73,10 +84,13 @@ def main():
             got = at(a, len(exp) // 2).hex()
             assert got == exp, f'{a:#x}: {got} != {exp} (different Puck firmware?)'
     assert at(0x18E5C, 4) == bl(0x18E5C, 0x1FC1A), 'usbd_add_descriptor call site moved'
-    # blob entry table: boot_init, add_desc_hook, state, "XIN1"
+    # blob entry table: boot_init, add_desc_hook, state, "XIN1"/"XIN2", tlv_tramp (XIN2)
     e_boot, e_hook, e_state, tag = struct.unpack_from('<IIII', blob, 0)
-    assert tag == 0x58494E31 and all(BLOB_AT < x < BLOB_AT + len(blob) for x in (e_boot, e_hook, e_state))
+    assert tag in (0x58494E31, 0x58494E32) and all(BLOB_AT < x < BLOB_AT + len(blob) for x in (e_boot, e_hook, e_state))
     assert e_boot & 1 and e_hook & 1
+    e_tlv = struct.unpack_from('<I', blob, 16)[0] if tag == 0x58494E32 else 0
+    if tag == 0x58494E32:
+        assert e_tlv & 1 and BLOB_AT < e_tlv < BLOB_AT + len(blob)
 
     # 1. SYS_INIT: shell on the CDC console -> xi_boot_init (starts the shell itself in fallback)
     struct.pack_into('<I', pl, 0x2419C - BASE, e_boot)
@@ -84,7 +98,10 @@ def main():
     pl[0x18E5C - BASE:0x18E5C - BASE + 4] = bl(0x18E5C, e_hook & ~1)
     # 3. libc heap 768 bytes shorter: RAM for the blob
     struct.pack_into('<I', pl, 0xFE2C - BASE, RAM_TOP_NEW)
-    # 4. the blob after the image
+    # 4. radio report 0x70 -> the XInput pad
+    if e_tlv:
+        pl[0xA472 - BASE:0xA472 - BASE + 6] = bw(0xA472, e_tlv & ~1) + b'\x00\xbf'
+    # 5. the blob after the image
     pl += b'\xff' * (BLOB_AT - BASE - len(pl))
     pl += blob
     struct.pack_into('<II', hdr, 4, len(pl), zlib.crc32(pl) & 0xFFFFFFFF)
