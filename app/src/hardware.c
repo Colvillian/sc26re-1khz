@@ -286,10 +286,11 @@ static void wait_until_deadline(uint32_t period_us)
 		 * Puck (passes ~1.1-1.3 ms) the loop fell into a 2-3 ms rhythm whenever some code
 		 * shifted it a little - up to a quarter of the reports (v51.19 tests 4-7, where
 		 * twenty instructions moved the rate by 4%). Now the grid stays and the next pass
-		 * starts after a tick, which lets the threads of the same priority (the radio's
-		 * event thread) run; a wake-up given meanwhile is taken.
+		 * starts at once, after the threads of the same priority that are ready (the
+		 * radio's event thread) had their turn; a wake-up given meanwhile is taken. (A
+		 * one-tick sleep here cost the gyro-on Puck link ~15%: v51.19 test 9.)
 		 */
-		k_sleep(K_TICKS(1));
+		k_yield();
 		(void)k_sem_take(&input_changed, K_NO_WAIT);
 	}
 	now = k_uptime_ticks();
