@@ -10,13 +10,14 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 
 **Faster reports**
 - **About 1000 reports per second over USB**, against 250 with the original firmware.
-- **About 1000 per second over the Puck** from the controller. The official Puck firmware caps the link at about 240; the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html) can patch it to about 500 to 830.
+- **Up to about 1000 per second over the Puck** from the controller. The official Puck firmware caps the link at about 240; the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html) patches it to about 810–840 per second with the gyro on and about 990 with it off.
 - **Gyro at 1000 Hz** (accelerometer 500 Hz), with fresh motion data in almost every report.
 - **Trackpads polled every 1 ms** instead of every 4 ms (about 300 frames per second while touched, up from 250).
 
 **A remapper inside the controller**
 - Four profiles stored in the controller. Every input can become keyboard keys, mouse buttons and movement, or Steam / Xbox pad buttons: back buttons, stick touch, grip touch, trackpads, triggers (soft and full pull), the gyro and the accelerometer.
 - It works **without Steam** and on any computer. Switch profiles on the controller with Steam + D-pad.
+- **Xbox 360 pad (XInput)** for games that read it, with rumble back to the controller: over the USB cable, and over the Puck once the Puck is patched with the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)'s XInput option. Windows' own Xbox 360 driver takes it.
 - Button modes (hold, double tap, turbo, toggle), shifts, layers, macros, response curves for the sticks and the gyro.
 - **Gyro mouse / joystick**: activation by a button or by touching a stick, real-world sensitivity with a 360° calibration, flick stick.
 - **Accelerometer**: tilt as a stick or as buttons, and motion gestures (jabs, jolts, shake).
@@ -32,7 +33,7 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 ## Download and flash
 
 1. Download **`SC26RE_1k.fw`** from the [latest release](https://github.com/pablo89898991/sc26re-1khz/releases/latest). Every release lists what changed.
-2. Open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, close Steam, connect the controller with a USB cable, and flash the file with its flasher. With **keep settings** ticked (the default) it backs up the controller's settings and remapper profiles before flashing and writes them back afterwards; a copy of the backup is also downloaded.
+2. Press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html). Then open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, close Steam, connect the controller with a USB cable, **untick keep settings** and flash the file with its flasher. Afterwards import your profiles again and pair the Puck and Bluetooth hosts again; the release notes list every step.
 3. Other flashers, such as the [Ibex Web Utilities](https://opensteamcontroller.github.io/Ibex-Web-Utilities/), erase the custom firmware's storage: settings, calibrations, pairings and remapper profiles. Before using one, press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html) and **Import** them afterwards. The Ibex Web Utilities also flash Valve's original firmware if you want to go back.
 
 If the controller does not start, put it in Valve's bootloader by hand: hold **View + Menu + A**, then press **Steam** to power it on, and flash again.
@@ -49,7 +50,7 @@ All the tools run in Chrome or Edge (WebHID) and open offline once you have visi
 - **[3D Overlay](https://pablo89898991.github.io/sc26re-1khz/overlay.html)**: a 3D controller that follows your hands, for recordings and streams (capture it in OBS with a chroma key).
 
   <img src="docs/img/overlay.png" alt="The 3D overlay: the right trackpad touched, A pressed" width="560">
-- **[Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)**: patches Valve's controller and Puck firmware in the browser (USB 1 kHz, 1 kHz gyro, faster Puck polling).
+- **[Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)**: patches Valve's controller and Puck firmware in the browser (USB 1 kHz, 1 kHz gyro, faster Puck polling, an Xbox 360 pad on the Puck).
 
 **[SC2 Overlay](https://github.com/pablo89898991/sc26re-1khz/releases?q=overlay)** is the desktop app for **Windows and Linux**: the 3D overlay next to your game, every tool above in its tray icon (no browser or internet needed), the controller's battery, Steam layout downloads, and a notice when new firmware is out.
 
@@ -65,6 +66,7 @@ The firmware is a [Zephyr](https://zephyrproject.org/) application in [`app/`](a
 
 - **[mwdmwd](https://github.com/mwdmwd)** and the contributors of [sc26re](https://github.com/mwdmwd/sc26re), which this firmware is built on.
 - **Rhyn0_Rang3r**, our Discord tester, for testing the releases and for the Linux version of SC2 Overlay.
+- **Wolv**, for all the testing behind a Brook Wingman on the Switch.
 - Everyone on the project's Discord who tested builds and reported bugs.
 
 ## License
