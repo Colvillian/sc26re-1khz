@@ -1,8 +1,11 @@
-## SC2 Overlay 1.5.7 for Windows and Linux
+## SC2 Overlay 1.5.8 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.7: the remapper and the 3D controller as in firmware v51.18**
+**New in 1.5.8: the remapper as in firmware v51.19**
+- **Xbox 360 pad over the Puck:** the remapper's Pad output also feeds an Xbox 360 pad on a Puck flashed with the patcher's XInput option (needs firmware v51.19); the Pad output setting and the Puck line say whether the Puck's Xbox pad is running.
+
+**From 1.5.7: the remapper and the 3D controller as in firmware v51.18**
 - **Exclusive diagonals** (D-pad, sticks, trackpads in 8-way): diagonals with bindings of their own that press neither direction, a delay (up to 255 ms) and, for sticks and trackpads, the diagonal width with a live dial of the zones. On the 3D controller: the diagonal bindings at their angles and a dial of the zones.
 - **Haptics for every mode and binding:** a binding chooses when (pressed, let go, both) and where (trackpads, grips, everywhere) its haptics play and a level for the long and the double press; every stick, trackpad, trigger, D-pad and gyro mode has haptics of its own (needs firmware v51.18).
 - **Bindings between the lines on the 3D controller:** radial menu slices, 3 × 3 grid cells and diagonals each in the middle of their own field; the trackpad grid and labels follow the pad's slant.
@@ -50,7 +53,7 @@ Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux ver
 
 **From 1.2: update notifications.** At start and every 6 hours the app checks this project's releases and tells you when a new **SC2 Overlay** or a new **firmware** is out (tray → *Updates*). Nothing is downloaded or installed by itself.
 
-Firmware for this app: **[sc26re v51.18](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.18)**.
+Firmware for this app: **[sc26re v51.19](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.19)**.
 
 A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026, v51.8 recommended):
 
@@ -67,8 +70,8 @@ A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026
 
 The Linux version was made by **Rhyn0_Rang3r**. Thank you!
 
-- **Ubuntu / Debian:** `SC2-Overlay-1.5.7.deb`. Install it with `sudo apt install ./SC2-Overlay-1.5.7.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
-- **Other distributions:** `SC2-Overlay-1.5.7.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
+- **Ubuntu / Debian:** `SC2-Overlay-1.5.8.deb`. Install it with `sudo apt install ./SC2-Overlay-1.5.8.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
+- **Other distributions:** `SC2-Overlay-1.5.8.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
 - **Wayland:** global hotkeys don't reach apps, so bind these commands to keys (the installer script does it for GNOME): `sc2-overlay --arrange`, `sc2-overlay --toggle`, `sc2-overlay --recenter`, `sc2-overlay --settings`.
 - **Arranging:** leave with the blue **Done arranging** button or a right-click.
 - **Building from source:** use `install-linux.sh` in the repository. Details are in `desktop/LINUX.md`.
