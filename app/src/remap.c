@@ -1279,42 +1279,110 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 	}
 }
 
-/* sticks to Steam: inner / outer dead zones rescaled to the full range */
+/* sticks to Steam: inner dz + dz_out (0-5% hysteresis) + anti_dz (Direct Lean return-to-center damping) */
 static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y)
 {
+	static const struct remap_analog *slot_an[2];
+	static float filt_x[2], filt_y[2];
+	static float hyst_x[2], hyst_y[2];
+	int slot = 0;
+
+	if (slot_an[0] == an) {
+		slot = 0;
+	} else if (slot_an[1] == an) {
+		slot = 1;
+	} else if (slot_an[0] == NULL) {
+		slot_an[0] = an;
+		slot = 0;
+	} else {
+		slot_an[1] = an;
+		slot = 1;
+	}
+
 	float fx = (float)*x / 32767.0f, fy = (float)*y / 32767.0f;
 	float m = sqrtf(fx * fx + fy * fy);
-	float in = (float)an->dz_in * 0.0001f, out = 1.0f - (float)an->dz_out * 0.0001f;
+	float in = (float)an->dz_in * 0.0001f;
+	float out = 1.0f;
 	float k;
 
-	if(crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
-	   (an->curve == 0U || an->curve == 100U))
+	if (crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
+	    (an->curve == 0U || an->curve == 100U))
 	{
+		filt_x[slot] = hyst_x[slot] = fx;
+		filt_y[slot] = hyst_y[slot] = fy;
 		return;
 	}
-	if(out < in + 0.05f)
+
+	float ox = 0.0f;
+	float oy = 0.0f;
+
+	if (m > in)
 	{
-		out = in + 0.05f;
+		k = MIN((m - in) / (out - in), 1.0f);
+		if (crv != NULL)
+		{
+			/* the stick's custom curve (v51.7) replaces the exponent */
+			k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		}
+		else if (an->curve != 0U && an->curve != 100U)
+		{
+			k = powf(k, (float)an->curve * 0.01f);
+		}
+		k = k / m;
+		ox = fx * k;
+		oy = fy * k;
 	}
-	if(m <= in)
+
+	/* 1. Asymmetric Direct Lean (Anti-Deadzone): fast push-in, damped spring-back toward center */
+	if (an->anti_dz > 0U)
 	{
-		*x = *y = 0;
-		return;
+		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 0.25f);
+		float alpha_release = 1.0f / (1.0f + damp * 400.0f);
+		float alpha_x = (fabsf(ox) < fabsf(filt_x[slot])) ? alpha_release : 1.0f;
+		float alpha_y = (fabsf(oy) < fabsf(filt_y[slot])) ? alpha_release : 1.0f;
+
+		filt_x[slot] += alpha_x * (ox - filt_x[slot]);
+		filt_y[slot] += alpha_y * (oy - filt_y[slot]);
+
+		if (ox == 0.0f && fabsf(filt_x[slot]) < 0.002f) {
+			filt_x[slot] = 0.0f;
+		}
+		if (oy == 0.0f && fabsf(filt_y[slot]) < 0.002f) {
+			filt_y[slot] = 0.0f;
+		}
 	}
-	k = MIN((m - in) / (out - in), 1.0f);
-	if(crv != NULL)
+	else
 	{
-		/* the stick's custom curve (v51.7) replaces the exponent */
-		k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		filt_x[slot] = ox;
+		filt_y[slot] = oy;
 	}
-	else if(an->curve != 0U && an->curve != 100U)
+
+	/* 2. Moving Deadzone (Hysteresis): 0-50% Outer Deadzone in UI maps to 0.0%-5.0% hysteresis */
+	if (an->dz_out > 0U)
 	{
-		k = powf(k, (float)an->curve * 0.01f);
+		float hyst = CLAMP((float)an->dz_out * 0.00001f, 0.0f, 0.05f);
+
+		if (fabsf(filt_x[slot] - hyst_x[slot]) > hyst || filt_x[slot] == 0.0f) {
+			hyst_x[slot] = filt_x[slot];
+		}
+		if (fabsf(filt_y[slot] - hyst_y[slot]) > hyst || filt_y[slot] == 0.0f) {
+			hyst_y[slot] = filt_y[slot];
+		}
+		ox = hyst_x[slot];
+		oy = hyst_y[slot];
 	}
-	k = ((float)an->anti_dz * 0.0001f + (1.0f - (float)an->anti_dz * 0.0001f) * k) / m;
-	*x = (int16_t)CLAMP(lroundf(fx * k * 32767.0f), -32767, 32767);
-	*y = (int16_t)CLAMP(lroundf(fy * k * 32767.0f), -32767, 32767);
+	else
+	{
+		hyst_x[slot] = filt_x[slot];
+		hyst_y[slot] = filt_y[slot];
+		ox = filt_x[slot];
+		oy = filt_y[slot];
+	}
+
+	*x = (int16_t)CLAMP(lroundf(ox * 32767.0f), -32767, 32767);
+	*y = (int16_t)CLAMP(lroundf(oy * 32767.0f), -32767, 32767);
 }
+
 
 static float tb_vel[2][2]; /* trackball: counts per second */
 static float tb_win[2][3]; /* trackball speed window: counts x, y, seconds */
