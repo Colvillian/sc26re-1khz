@@ -1279,41 +1279,145 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 	}
 }
 
-/* sticks to Steam: inner / outer dead zones rescaled to the full range */
+/* sticks to Steam: inner dz + dz_out (0-5% soft hysteresis) + anti_dz (jerk-free Direct Lean return) */
 static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y)
 {
+	static const struct remap_analog *slot_an[2];
+	static float filt_x[2], filt_y[2];
+	static float hyst_x[2], hyst_y[2];
+	int slot = 0;
+
+	if (slot_an[0] == an) {
+		slot = 0;
+	} else if (slot_an[1] == an) {
+		slot = 1;
+	} else if (slot_an[0] == NULL) {
+		slot_an[0] = an;
+		slot = 0;
+	} else {
+		slot_an[1] = an;
+		slot = 1;
+	}
+
 	float fx = (float)*x / 32767.0f, fy = (float)*y / 32767.0f;
 	float m = sqrtf(fx * fx + fy * fy);
-	float in = (float)an->dz_in * 0.0001f, out = 1.0f - (float)an->dz_out * 0.0001f;
+	float in = (float)an->dz_in * 0.0001f;
+	float out = 1.0f;
 	float k;
 
-	if(crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
-	   (an->curve == 0U || an->curve == 100U))
+	if (crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
+	    (an->curve == 0U || an->curve == 100U))
 	{
+		filt_x[slot] = hyst_x[slot] = fx;
+		filt_y[slot] = hyst_y[slot] = fy;
 		return;
 	}
-	if(out < in + 0.05f)
+
+	float ox = 0.0f;
+	float oy = 0.0f;
+
+	if (m > in)
 	{
-		out = in + 0.05f;
+		k = MIN((m - in) / (out - in), 1.0f);
+		if (crv != NULL)
+		{
+			/* the stick's custom curve (v51.7) replaces the exponent */
+			k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		}
+		else if (an->curve != 0U && an->curve != 100U)
+		{
+			k = powf(k, (float)an->curve * 0.01f);
+		}
+		k = k / m;
+		ox = fx * k;
+		oy = fy * k;
 	}
-	if(m <= in)
+
+	/* 1. Direct Lean Return (Anti-Deadzone): glides on release; jerk-free fast catch-up on reversal */
+	if (an->anti_dz > 0U)
 	{
-		*x = *y = 0;
-		return;
+		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 0.25f);
+		float base_step = 1.0f / (50.0f + damp * 4000.0f);
+
+		/* X axis */
+		if (ox * filt_x[slot] < 0.0f) {
+			/* Crossed zero to opposite side -> smooth ~6ms catch-up (no hesitation, no 1ms snap) */
+			filt_x[slot] += 0.18f * (ox - filt_x[slot]);
+		} else if (fabsf(ox) < fabsf(filt_x[slot])) {
+			float ease = CLAMP(fabsf(filt_x[slot]) / 0.15f, 0.25f, 1.0f);
+			float next_x = filt_x[slot] - copysignf(base_step * ease, filt_x[slot]);
+
+			if (ox != 0.0f && fabsf(ox) <= fabsf(next_x)) {
+				filt_x[slot] += 0.18f * (ox - filt_x[slot]);
+			} else if ((next_x * filt_x[slot]) <= 0.0f || fabsf(next_x) < 0.002f) {
+				filt_x[slot] = 0.0f;
+			} else {
+				filt_x[slot] = next_x;
+			}
+		} else {
+			filt_x[slot] = ox;
+		}
+
+		/* Y axis */
+		if (oy * filt_y[slot] < 0.0f) {
+			filt_y[slot] += 0.18f * (oy - filt_y[slot]);
+		} else if (fabsf(oy) < fabsf(filt_y[slot])) {
+			float ease = CLAMP(fabsf(filt_y[slot]) / 0.15f, 0.25f, 1.0f);
+			float next_y = filt_y[slot] - copysignf(base_step * ease, filt_y[slot]);
+
+			if (oy != 0.0f && fabsf(oy) <= fabsf(next_y)) {
+				filt_y[slot] += 0.18f * (oy - filt_y[slot]);
+			} else if ((next_y * filt_y[slot]) <= 0.0f || fabsf(next_y) < 0.002f) {
+				filt_y[slot] = 0.0f;
+			} else {
+				filt_y[slot] = next_y;
+			}
+		} else {
+			filt_y[slot] = oy;
+		}
 	}
-	k = MIN((m - in) / (out - in), 1.0f);
-	if(crv != NULL)
+	else
 	{
-		/* the stick's custom curve (v51.7) replaces the exponent */
-		k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		filt_x[slot] = ox;
+		filt_y[slot] = oy;
 	}
-	else if(an->curve != 0U && an->curve != 100U)
+
+	/* 2. Notch-Free Soft Moving Deadzone (Outer Deadzone 0-50% -> 0.0%-5.0% smooth drag bubble) */
+	if (an->dz_out > 0U)
 	{
-		k = powf(k, (float)an->curve * 0.01f);
+		float hyst = CLAMP((float)an->dz_out * 0.00001f, 0.0f, 0.05f);
+		float dx = filt_x[slot] - hyst_x[slot];
+		float dy = filt_y[slot] - hyst_y[slot];
+
+		if (filt_x[slot] == 0.0f) {
+			hyst_x[slot] = 0.0f;
+		} else if (fabsf(dx) > hyst) {
+			hyst_x[slot] = filt_x[slot] - copysignf(hyst, dx);
+		} else {
+			hyst_x[slot] += dx * 0.015f;
+		}
+
+		if (filt_y[slot] == 0.0f) {
+			hyst_y[slot] = 0.0f;
+		} else if (fabsf(dy) > hyst) {
+			hyst_y[slot] = filt_y[slot] - copysignf(hyst, dy);
+		} else {
+			hyst_y[slot] += dy * 0.015f;
+		}
+
+		ox = hyst_x[slot];
+		oy = hyst_y[slot];
 	}
-	k = ((float)an->anti_dz * 0.0001f + (1.0f - (float)an->anti_dz * 0.0001f) * k) / m;
-	*x = (int16_t)CLAMP(lroundf(fx * k * 32767.0f), -32767, 32767);
-	*y = (int16_t)CLAMP(lroundf(fy * k * 32767.0f), -32767, 32767);
+	else
+	{
+		hyst_x[slot] = filt_x[slot];
+		hyst_y[slot] = filt_y[slot];
+		ox = filt_x[slot];
+		oy = filt_y[slot];
+	}
+
+	*x = (int16_t)CLAMP(lroundf(ox * 32767.0f), -32767, 32767);
+	*y = (int16_t)CLAMP(lroundf(oy * 32767.0f), -32767, 32767);
 }
 
 static float tb_vel[2][2]; /* trackball: counts per second */
