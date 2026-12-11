@@ -1279,7 +1279,7 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 	}
 }
 
-/* sticks to Steam: inner dz + dz_out (0-5% soft hysteresis) + anti_dz (jerk-free Direct Lean return) */
+/* sticks to Steam: inner dz + dz_out (0-10% progressive hysteresis) + anti_dz (Build #1 400.0f Direct Lean w/ whip flip) */
 static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y)
 {
 	static const struct remap_analog *slot_an[2];
@@ -1333,28 +1333,24 @@ static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv,
 		oy = fy * k;
 	}
 
-	/* 1. Direct Lean Return (Anti-Deadzone): glides on release; jerk-free fast catch-up on reversal */
+	/* 1. Direct Lean (Anti-Deadzone): Build #1 exact 400.0f return glide + jerk-free opposite-side whip flip */
 	if (an->anti_dz > 0U)
 	{
-		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 0.25f);
-		float base_step = 1.0f / (50.0f + damp * 4000.0f);
+		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 0.50f);
+		float alpha_release = 1.0f / (1.0f + damp * 400.0f);
 
 		/* X axis */
 		if (ox * filt_x[slot] < 0.0f) {
-			/* Crossed zero to opposite side -> smooth ~6ms catch-up (no hesitation, no 1ms snap) */
+			/* Crossed zero to opposite side -> fast ~6ms catch-up for snappy whips */
 			filt_x[slot] += 0.18f * (ox - filt_x[slot]);
 		} else if (fabsf(ox) < fabsf(filt_x[slot])) {
-			float ease = CLAMP(fabsf(filt_x[slot]) / 0.15f, 0.25f, 1.0f);
-			float next_x = filt_x[slot] - copysignf(base_step * ease, filt_x[slot]);
-
-			if (ox != 0.0f && fabsf(ox) <= fabsf(next_x)) {
-				filt_x[slot] += 0.18f * (ox - filt_x[slot]);
-			} else if ((next_x * filt_x[slot]) <= 0.0f || fabsf(next_x) < 0.002f) {
+			/* Returning toward center -> Build #1 exponential Direct Lean glide */
+			filt_x[slot] += alpha_release * (ox - filt_x[slot]);
+			if (ox == 0.0f && fabsf(filt_x[slot]) < 0.002f) {
 				filt_x[slot] = 0.0f;
-			} else {
-				filt_x[slot] = next_x;
 			}
 		} else {
+			/* Pushing outward away from center -> 1:1 instant */
 			filt_x[slot] = ox;
 		}
 
@@ -1362,15 +1358,9 @@ static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv,
 		if (oy * filt_y[slot] < 0.0f) {
 			filt_y[slot] += 0.18f * (oy - filt_y[slot]);
 		} else if (fabsf(oy) < fabsf(filt_y[slot])) {
-			float ease = CLAMP(fabsf(filt_y[slot]) / 0.15f, 0.25f, 1.0f);
-			float next_y = filt_y[slot] - copysignf(base_step * ease, filt_y[slot]);
-
-			if (oy != 0.0f && fabsf(oy) <= fabsf(next_y)) {
-				filt_y[slot] += 0.18f * (oy - filt_y[slot]);
-			} else if ((next_y * filt_y[slot]) <= 0.0f || fabsf(next_y) < 0.002f) {
+			filt_y[slot] += alpha_release * (oy - filt_y[slot]);
+			if (oy == 0.0f && fabsf(filt_y[slot]) < 0.002f) {
 				filt_y[slot] = 0.0f;
-			} else {
-				filt_y[slot] = next_y;
 			}
 		} else {
 			filt_y[slot] = oy;
@@ -1382,27 +1372,27 @@ static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv,
 		filt_y[slot] = oy;
 	}
 
-	/* 2. Notch-Free Soft Moving Deadzone (Outer Deadzone 0-50% -> 0.0%-5.0% smooth drag bubble) */
-	if (an->dz_out > 0U)
+	/* 2. Progressive Soft Hysteresis (Outer Deadzone 0-50% -> 0.0%-10.0% smooth rx^2 bubble; bypassed on release) */
+	if (an->dz_out > 0U && (ox != 0.0f || oy != 0.0f))
 	{
-		float hyst = CLAMP((float)an->dz_out * 0.00001f, 0.0f, 0.05f);
+		float hyst = CLAMP((float)an->dz_out * 0.00002f, 0.0f, 0.10f);
 		float dx = filt_x[slot] - hyst_x[slot];
 		float dy = filt_y[slot] - hyst_y[slot];
+		float rx = fabsf(dx) / hyst;
+		float ry = fabsf(dy) / hyst;
 
-		if (filt_x[slot] == 0.0f) {
-			hyst_x[slot] = 0.0f;
-		} else if (fabsf(dx) > hyst) {
+		if (rx >= 1.0f) {
 			hyst_x[slot] = filt_x[slot] - copysignf(hyst, dx);
 		} else {
-			hyst_x[slot] += dx * 0.015f;
+			float blend_x = 0.02f + 0.98f * (rx * rx);
+			hyst_x[slot] += dx * blend_x;
 		}
 
-		if (filt_y[slot] == 0.0f) {
-			hyst_y[slot] = 0.0f;
-		} else if (fabsf(dy) > hyst) {
+		if (ry >= 1.0f) {
 			hyst_y[slot] = filt_y[slot] - copysignf(hyst, dy);
 		} else {
-			hyst_y[slot] += dy * 0.015f;
+			float blend_y = 0.02f + 0.98f * (ry * ry);
+			hyst_y[slot] += dy * blend_y;
 		}
 
 		ox = hyst_x[slot];
