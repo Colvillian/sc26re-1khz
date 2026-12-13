@@ -35,6 +35,33 @@
 #include "battery.h"
 #include <stdlib.h>
 #include <ctype.h>
+#ifdef CONFIG_SC26RE_DIAG
+/* every settings save, timed (v51.20 test 13: saves over Bluetooth did not stick) */
+static uint32_t saves_n, saves_failed, saves_max_ms;
+static int saves_last_err;
+
+int __real_settings_save_one(const char *name, const void *value, size_t val_len);
+int __wrap_settings_save_one(const char *name, const void *value, size_t val_len)
+{
+	uint32_t t0 = k_uptime_get_32();
+	int err = __real_settings_save_one(name, value, val_len);
+	uint32_t ms = k_uptime_get_32() - t0;
+
+	saves_n++;
+	saves_max_ms = MAX(saves_max_ms, ms);
+	if(err)
+	{
+		saves_failed++;
+		saves_last_err = err;
+		transport_ble_note(13, 0, err);
+	}
+	else if(ms >= 30U)
+	{
+		transport_ble_note(15, 0, (int)ms);
+	}
+	return err;
+}
+#endif
 #ifdef CONFIG_SC26RE_DIAG_STACKS
 /* sc26re/stacks/<n>: the n-th thread of k_thread_foreach */
 struct stk_q
@@ -673,6 +700,13 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 20;
 		return true;
 	}
+	if(strcmp(path, "sc26re/reboot") == 0 && capacity >= 24)
+	{
+		/* the last sys_reboot() before this start: valid, uptime ms, caller, type, thread */
+		power_last_reboot(buf);
+		*len = 24;
+		return true;
+	}
 	if(strcmp(path, "sc26re/boot") == 0 && capacity >= 28)
 	{
 		/* why the controller last started: RESETREAS, uptime, crash record */
@@ -736,6 +770,30 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 #endif
 #ifdef CONFIG_SC26RE_DIAG
 	/* counters for our own tests: test builds only, never in a release */
+	if(strncmp(path, "sc26re/bleev/", 13) == 0 && capacity >= 33)
+	{
+		/* Bluetooth link events (transport_ble.c): 0..3 the last 16, 4..9 the first 24 */
+		transport_ble_events((uint8_t)atoi(path + 13), buf);
+		*len = 33;
+		return true;
+	}
+	if(strcmp(path, "sc26re/xblink") == 0 && capacity >= 24)
+	{
+		/* the Xbox pad's Bluetooth link (transport_ble.c) */
+		transport_ble_xbox_link(buf);
+		*len = 24;
+		return true;
+	}
+	if(strcmp(path, "sc26re/saves") == 0 && capacity >= 16)
+	{
+		/* settings saves: le32 count, failed, longest (ms), last error */
+		sys_put_le32(saves_n, &buf[0]);
+		sys_put_le32(saves_failed, &buf[4]);
+		sys_put_le32(saves_max_ms, &buf[8]);
+		sys_put_le32((uint32_t)saves_last_err, &buf[12]);
+		*len = 16;
+		return true;
+	}
 	if(strcmp(path, "sc26re/bledbg") == 0 && capacity >= 32)
 	{
 		/* Bluetooth pairing: chord seen at start, window open, identity, last failure reason,
@@ -769,14 +827,14 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 		*len = 12;
 		return true;
 	}
-	if(strcmp(path, "sc26re/blelink2") == 0 && capacity >= 32)
+	if(strcmp(path, "sc26re/blelink2") == 0 && capacity >= 36)
 	{
 		/* Bluetooth sending: interval us of the last link (le32), its LL tx length (le16),
 		 * tx PHY, reports allowed in flight, most taken in one event, in flight now; reports
 		 * sent out, held back to spread them, held back with the queue full, mouse and
-		 * keyboard reports sent, held back (le32) */
+		 * keyboard reports sent, held back, no ATT buffer free (le32) */
 		transport_ble_link2_debug(buf);
-		*len = 32;
+		*len = 36;
 		return true;
 	}
 	if(strcmp(path, "sc26re/blelink") == 0 && capacity >= 32)
@@ -884,7 +942,7 @@ bool valve_settings_read(const char *path, uint8_t *buf, size_t capacity, size_t
 #endif /* CONFIG_SC26RE_DIAG */
 	if(strcmp(path, "sc26re/battery") == 0 && capacity >= 12)
 	{
-		/* battery for the report meter / remapper / SC2 Overlay: [0] 1 = fresh, 2 = stale,
+		/* battery for the report meter / remapper / SC26RE-1kHz Companion: [0] 1 = fresh, 2 = stale,
 		 * 0 = none, [1] charge state (1 discharging, 2 charging, 3 checking the charger,
 		 * 4 full), [2] level %, [3..4] battery mV, [5..6] charge current mA,
 		 * [7..8] temperature in 0.1 C (int16), [9] charger type, [10] charge done,
@@ -1156,6 +1214,11 @@ int valve_settings_stage(const char *path, const uint8_t *value, size_t len)
 	if(remap_path(path))
 	{
 		return remap_stage(path, value, len);
+	}
+	if(strcmp(path, "sc26re/xbpair") == 0)
+	{
+		/* the remapper's "Pair the Xbox pad" button (Bluetooth): its pairing window */
+		return transport_ble_xbox_pair();
 	}
 	if(sc26re_cfg_path(path))
 	{

@@ -4,20 +4,21 @@
 
 This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-source reimplementation of the controller's firmware. It is unofficial and is not affiliated with, endorsed by, or supported by Valve Corporation. This repository does not contain Valve firmware images.
 
-**[Download the latest firmware](https://github.com/pablo89898991/sc26re-1khz/releases/latest)** · **[Tools in the browser](https://pablo89898991.github.io/sc26re-1khz/)** · **[SC2 Overlay app](https://github.com/pablo89898991/sc26re-1khz/releases?q=overlay)**
+**[Download the latest firmware](https://github.com/pablo89898991/sc26re-1khz/releases/latest)** · **[Tools in the browser](https://pablo89898991.github.io/sc26re-1khz/)** · **[SC26RE-1kHz Companion app](https://github.com/pablo89898991/sc26re-1khz/releases?q=overlay)**
 
 ## What this fork adds
 
 **Faster reports**
 - **About 1000 reports per second over USB**, against 250 with the original firmware.
 - **Up to about 1000 per second over the Puck** from the controller. The official Puck firmware caps the link at about 240; the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html) patches it to about 810–840 per second with the gyro on and about 990 with it off.
+- **Gyro mouse and pad together over the Puck:** the gyro mouse goes first at its Mouse rate (up to 500), and the pad state fills the gaps, up to 250 times a second, without the Puck dropping a mouse report (v51.21+).
 - **Gyro at 1000 Hz** (accelerometer 500 Hz), with fresh motion data in almost every report.
 - **Trackpads polled every 1 ms** instead of every 4 ms (about 300 frames per second while touched, up from 250).
 
 **A remapper inside the controller**
 - Four profiles stored in the controller. Every input can become keyboard keys, mouse buttons and movement, or Steam / Xbox pad buttons: back buttons, stick touch, grip touch, trackpads, triggers (soft and full pull), the gyro and the accelerometer.
 - It works **without Steam** and on any computer. Switch profiles on the controller with Steam + D-pad.
-- **Xbox 360 pad (XInput)** for games that read it, with rumble back to the controller: over the USB cable, and over the Puck once the Puck is patched with the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)'s XInput option. Windows' own Xbox 360 driver takes it.
+- **Xbox pad (XInput)** for games that read it, with rumble back to the controller: over the USB cable, over the Puck once the Puck is patched with the [Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)'s XInput option, and **over Bluetooth** as a second device, "Xbox Wireless Controller", next to the Steam pad (v51.20+). Windows' own Xbox drivers take it. **Pad output** chooses Steam Controller only, Xbox only, or Steam + Xbox (both pads; the Xbox pad gets only the "Xbox …" actions you bind).
 - Button modes (hold, double tap, turbo, toggle), shifts, layers, macros, response curves for the sticks and the gyro.
 - **Gyro mouse / joystick**: activation by a button or by touching a stick, real-world sensitivity with a 360° calibration, flick stick.
 - **Accelerometer**: tilt as a stick or as buttons, and motion gestures (jabs, jolts, shake).
@@ -29,6 +30,28 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 <td width="50%"><img src="docs/img/remapper_gyro.png" alt="Gyro and gyro mouse settings"><br><sub>Gyro and gyro mouse settings</sub></td>
 <td width="50%"><img src="docs/img/remapper_accel.png" alt="Accelerometer: tilt and motion gestures"><br><sub>Accelerometer: tilt and motion gestures</sub></td>
 </tr></table>
+
+## On the controller
+
+| Combination | What it does |
+|---|---|
+| **Steam + D-pad** ↑ → ↓ ← | profile 1–4 |
+| **Steam + Menu** | remapper on / off |
+| **Steam + View** | gyro mouse on / off |
+| **Steam + A** | 360° calibration (gyro mouse, flick stick) |
+| **Steam + X** (3 s) | gyro calibration |
+| **Steam + Y**, or **Steam** alone 7 s | power off |
+
+While Steam is held these buttons never reach the game. At power-on, hold the buttons and press **Steam**:
+
+| At power-on | What it does |
+|---|---|
+| **RB + A** | Puck mode |
+| **B + RB** / **B + LB** | Bluetooth on the right / left slot: let go at the first chime to connect; keep holding about 3 s, to the second chime, to pair the Steam pad (LED double-flashes blue) |
+| **X + RB** / **X + LB** | Bluetooth on the right / left slot: let go at the first chime to connect; keep holding about 3 s, to the second chime, to pair that slot's Xbox pad, "Xbox Wireless Controller" (LED double-flashes green, 60 s; v51.20+) |
+| **Menu + View + LB + RB** (about 3 s) | factory reset: profiles, settings, calibrations, Puck and every Bluetooth pairing |
+
+**Bluetooth** keeps two slots (two computers). Pair the Steam pad first; with Pad output set to an Xbox mode, pair the slot's Xbox pad once (the chord above or **Pair Xbox pad** in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html)). Pairing it sets Pad output to Steam + Xbox if it was Steam Controller only. From then on it connects together with the Steam pad. Pairing a computer that is already on the other slot moves it to the new slot. Every feature is explained in the Remapper's **How it works** tab.
 
 ## Download and flash
 
@@ -45,14 +68,14 @@ If the controller does not start, put it in Valve's bootloader by hand: hold **V
 
 All the tools run in Chrome or Edge (WebHID) and open offline once you have visited them:
 
-- **[Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html)**: profiles, bindings, gyro mouse and accelerometer settings, laid out like Steam Input's controller page.
+- **[Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html)**: profiles, bindings, gyro mouse and accelerometer settings, Pad output and Xbox pad pairing, calibrations and controller settings, laid out like Steam Input's controller page. Its **How it works** tab explains every feature and button combination.
 - **[Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html)**: report rate, jitter and fresh gyro samples, calibration, and the firmware flasher.
 - **[3D Overlay](https://pablo89898991.github.io/sc26re-1khz/overlay.html)**: a 3D controller that follows your hands, for recordings and streams (capture it in OBS with a chroma key).
 
   <img src="docs/img/overlay.png" alt="The 3D overlay: the right trackpad touched, A pressed" width="560">
 - **[Firmware Patcher](https://pablo89898991.github.io/sc26re-1khz/patcher.html)**: patches Valve's controller and Puck firmware in the browser (USB 1 kHz, 1 kHz gyro, faster Puck polling, an Xbox 360 pad on the Puck).
 
-**[SC2 Overlay](https://github.com/pablo89898991/sc26re-1khz/releases?q=overlay)** is the desktop app for **Windows and Linux**: the 3D overlay next to your game, every tool above in its tray icon (no browser or internet needed), the controller's battery, Steam layout downloads, and a notice when new firmware is out.
+**[SC26RE-1kHz Companion](https://github.com/pablo89898991/sc26re-1khz/releases?q=overlay)** is the desktop app for **Windows and Linux**: the 3D overlay next to your game, every tool above in its tray icon (no browser or internet needed), the controller's battery, Steam layout downloads, and a notice when new firmware is out.
 
 ## Building
 
@@ -65,7 +88,7 @@ The firmware is a [Zephyr](https://zephyrproject.org/) application in [`app/`](a
 ## Thanks
 
 - **[mwdmwd](https://github.com/mwdmwd)** and the contributors of [sc26re](https://github.com/mwdmwd/sc26re), which this firmware is built on.
-- **Rhyn0_Rang3r**, our Discord tester, for testing the releases and for the Linux version of SC2 Overlay.
+- **Rhyn0_Rang3r**, our Discord tester, for testing the releases and for the Linux version of SC26RE-1kHz Companion.
 - **Wolv**, for all the testing behind a Brook Wingman on the Switch.
 - Everyone on the project's Discord who tested builds and reported bugs.
 

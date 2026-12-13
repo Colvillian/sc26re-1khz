@@ -66,7 +66,7 @@ target_sources_ifdef(CONFIG_IBEX_ANALOG_INPUTS app PRIVATE src/analog.c)
 target_sources_ifdef(CONFIG_IBEX_OLYMPUS app PRIVATE src/olympus.c)
 target_sources_ifdef(CONFIG_SHELL app PRIVATE src/shell.c)
 target_sources_ifdef(CONFIG_IBEX_SHELL_ZMODEM app PRIVATE src/zmodem.c src/shell_zmodem.c)
-target_sources_ifdef(CONFIG_IBEX_BLE app PRIVATE src/transport_ble.c)
+target_sources_ifdef(CONFIG_IBEX_BLE app PRIVATE src/transport_ble.c src/ble_xbox.c)
 target_sources_ifdef(CONFIG_IBEX_USB_HID app PRIVATE src/transport_usb.c)
 target_sources_ifdef(CONFIG_IBEX_ESB app PRIVATE src/transport_esb.c)
 target_sources_ifdef(CONFIG_IBEX_ESB app PRIVATE src/esb_backend_direct.c)
@@ -74,7 +74,7 @@ target_sources_ifdef(CONFIG_IBEX_RGBW_LED app PRIVATE src/rgbw_led.c)
 target_sources_ifdef(CONFIG_GPIO_GREENPAK app PRIVATE drivers/gpio/gpio_greenpak.c)
 target_sources_ifdef(CONFIG_BOARD_STEAM_CONTROLLER_IBEX app PRIVATE src/valve_nvs.c)
 
-# release name for update checks (the SC2 Overlay app): the newest docs/releases/vX.md
+# release name for update checks (the SC26RE-1kHz Companion app): the newest docs/releases/vX.md
 file(GLOB SC26RE_RELEASE_NOTES "${CMAKE_CURRENT_SOURCE_DIR}/../docs/releases/v*.md")
 set(SC26RE_RELEASE "v0")
 set(SC26RE_RELEASE_KEY 0)
@@ -116,4 +116,11 @@ if(CONFIG_BOARD_STEAM_CONTROLLER_IBEX)
 		COMMENT "Packaging Valve Ibex firmware container"
 		VERBATIM
 	)
+endif()
+
+# every sys_reboot() leaves who asked for it (power.c, sc26re/reboot; v51.20)
+zephyr_ld_options(-Wl,--wrap=sys_reboot)
+# diagnostic builds time every settings save (valve_settings.c, sc26re/saves)
+if(CONFIG_SC26RE_DIAG)
+	zephyr_ld_options(-Wl,--wrap=settings_save_one)
 endif()

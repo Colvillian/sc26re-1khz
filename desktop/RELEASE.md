@@ -1,8 +1,24 @@
-## SC2 Overlay 1.5.8 for Windows and Linux
+## SC26RE-1kHz Companion 1.6.1 for Windows and Linux
 
 Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
 
-**New in 1.5.8: the remapper as in firmware v51.19**
+**New in 1.6.1: the remapper as in firmware v51.21**
+- **How it works** tab: a new section **Gyro mouse over the Puck**, on how the gyro mouse and the pad share the Puck (the pad fills the gaps between mouse reports, up to 250 a second; needs firmware v51.21).
+
+**From 1.6.0: SC2 Overlay is now SC26RE-1kHz Companion**
+- **New name:** the app, its tray icon, notifications, windows and downloads are called **SC26RE-1kHz Companion**. It is the same app: your settings, overlay layout and remapper settings stay (the app keeps its old settings folder). Older versions see this release in their update check.
+- Windows: download `SC26RE-1kHz-Companion.exe`; if "Start with Windows" was on, switch it off in the old `SC2-Overlay.exe` first, then delete the old file and switch it on in the new app.
+- Linux: the `.deb` replaces the old package; the command stays `sc2-overlay` (hotkeys and start at login keep working).
+
+**Also from 1.6.0: remapper texts for the Xbox pad on every link**
+- **Steam Input import, triggers and the Xbox stick:** the texts now say that Xbox outputs go to the Xbox pad over the USB cable, a Puck with the XInput option and Bluetooth with the Xbox pad paired (they said USB only), and to the Steam pad where there is none.
+- **Bluetooth pairing chords:** the How it works tab and the Pair Xbox pad button say to keep holding about 3 s, to the second chime, to pair (letting go at the first chime only connects).
+
+**From 1.5.9: the remapper as in firmware v51.20**
+- **Xbox pad over Bluetooth:** Pad output lists Bluetooth; a **Pair Xbox pad** button (over Bluetooth) opens the pairing of the slot's Xbox pad, "Xbox Wireless Controller" (needs firmware v51.20); the Output box says whether it runs, and the warnings know Bluetooth (a Pad output change works there at once).
+- **How it works** tab: every button combination at power-on (Xbox pad pairing with X + RB / LB included) and new sections **Bluetooth** and **Factory reset**.
+
+**From 1.5.8: the remapper as in firmware v51.19**
 - **Xbox 360 pad over the Puck:** the remapper's Pad output also feeds an Xbox 360 pad on a Puck flashed with the patcher's XInput option (needs firmware v51.19); the Pad output setting and the Puck line say whether the Puck's Xbox pad is running.
 
 **From 1.5.7: the remapper and the 3D controller as in firmware v51.18**
@@ -51,9 +67,9 @@ Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux ver
 - **Lighter 3D controller.** It is drawn only when something changes (a still controller costs about one frame a second instead of the screen's full rate), with a smaller canvas, and the full-screen menu layer is left alone while nothing is on it.
 - **Quality setting** (Remapper and overlay settings → Window → Quality): *light* turns edge smoothing off and draws at the window's own resolution, about half the GPU work. Pick it if the overlay stutters next to a game.
 
-**From 1.2: update notifications.** At start and every 6 hours the app checks this project's releases and tells you when a new **SC2 Overlay** or a new **firmware** is out (tray → *Updates*). Nothing is downloaded or installed by itself.
+**From 1.2: update notifications.** At start and every 6 hours the app checks this project's releases and tells you when a new **SC26RE-1kHz Companion** or a new **firmware** is out (tray → *Updates*). Nothing is downloaded or installed by itself.
 
-Firmware for this app: **[sc26re v51.19](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.19)**.
+Firmware for this app: **[sc26re v51.20](https://github.com/pablo89898991/sc26re-1khz/releases/tag/v51.20)**.
 
 A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026, v51.8 recommended):
 
@@ -62,7 +78,7 @@ A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026
 - **Every tool inside, offline:** the remapper (its Overlay tab sets the overlay up live), the report meter with the flasher, the 3D overlay page, the Puck patcher. No browser and no internet needed.
 - Tray menu: screen choice, start with Windows, update check, quit.
 
-**Use:** download `SC2-Overlay.exe` and run it (no install). Windows SmartScreen may warn because the app is not signed: *More info → Run anyway*.
+**Use:** download `SC26RE-1kHz-Companion.exe` and run it (no install). Windows SmartScreen may warn because the app is not signed: *More info → Run anyway*.
 
 **Limits:** shows over games in a window or borderless full screen, not over exclusive full screen (Windows does not allow it). The on-screen menus need sc26re v51.
 
@@ -70,8 +86,8 @@ A small Windows and Linux app for the **sc26re** firmware (Steam Controller 2026
 
 The Linux version was made by **Rhyn0_Rang3r**. Thank you!
 
-- **Ubuntu / Debian:** `SC2-Overlay-1.5.8.deb`. Install it with `sudo apt install ./SC2-Overlay-1.5.8.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
-- **Other distributions:** `SC2-Overlay-1.5.8.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
+- **Ubuntu / Debian:** `SC26RE-1kHz-Companion-1.6.0.deb`. Install it with `sudo apt install ./SC26RE-1kHz-Companion-1.6.0.deb`, then unplug and replug the controller once. The package also installs the controller access rules (udev).
+- **Other distributions:** `SC26RE-1kHz-Companion-1.6.0.AppImage`. Make it executable and run it. On Ubuntu 24.04+ it may need `--no-sandbox`.
 - **Wayland:** global hotkeys don't reach apps, so bind these commands to keys (the installer script does it for GNOME): `sc2-overlay --arrange`, `sc2-overlay --toggle`, `sc2-overlay --recenter`, `sc2-overlay --settings`.
 - **Arranging:** leave with the blue **Done arranging** button or a right-click.
 - **Building from source:** use `install-linux.sh` in the repository. Details are in `desktop/LINUX.md`.
