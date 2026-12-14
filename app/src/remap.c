@@ -1285,8 +1285,9 @@ static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv,
 {
 	float fx = (float)*x / 32767.0f, fy = (float)*y / 32767.0f;
 	float m = sqrtf(fx * fx + fy * fy);
-	float in = (float)an->dz_in * 0.0001f, out = 1.0f - (float)an->dz_out * 0.0001f;
+	float in = (float)an->dz_in * 0.0001f, out = 1.0f;
 	float k;
+	float ox, oy;
 
 	if(crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
 	   (an->curve == 0U || an->curve == 100U))
@@ -1299,22 +1300,25 @@ static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv,
 	}
 	if(m <= in)
 	{
-		*x = *y = 0;
-		return;
+		ox = 0.0f;
+		oy = 0.0f;
 	}
-	k = MIN((m - in) / (out - in), 1.0f);
-	if(crv != NULL)
+	else
 	{
-		/* the stick's custom curve (v51.7) replaces the exponent */
-		k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		k = MIN((m - in) / (out - in), 1.0f);
+		if(crv != NULL)
+		{
+			/* the stick's custom curve (v51.7) replaces the exponent */
+			k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+		}
+		else if(an->curve != 0U && an->curve != 100U)
+		{
+			k = powf(k, (float)an->curve * 0.01f);
+		}
+		ox = (fx / m) * k;
+		oy = (fy / m) * k;
 	}
-	else if(an->curve != 0U && an->curve != 100U)
-	{
-		k = powf(k, (float)an->curve * 0.01f);
-	}
-	k = ((float)an->anti_dz * 0.0001f + (1.0f - (float)an->anti_dz * 0.0001f) * k) / m;
-	*x = (int16_t)CLAMP(lroundf(fx * k * 32767.0f), -32767, 32767);
-	*y = (int16_t)CLAMP(lroundf(fy * k * 32767.0f), -32767, 32767);
+	custom_apply_stick_filters(an, ox, oy, x, y);
 }
 
 static float tb_vel[2][2]; /* trackball: counts per second */
