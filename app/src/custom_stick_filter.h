@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Build #3: Independent or combined Direct Lean Return (anti_dz) + 0-10% Soft Hysteresis (dz_out) */
+/* Build #4 (Slider-Centered): ~25% slider = previous ~4% feel, keeping Build #1 snappy return */
 static inline void custom_apply_stick_filters(const struct remap_analog *an,
                                               float ox_in,
                                               float oy_in,
@@ -34,13 +34,13 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	float ox = ox_in;
 	float oy = oy_in;
 
-	/* 1. Direct Lean (Anti-dead zone): 0 = Off; >0 = 400.0f return glide + 0.18f zero-crossing catch-up */
+	/* 1. Direct Lean (Anti-dead zone): 25% slider = previous 4% snappy return (0-8% effective range) */
 	if (an->anti_dz > 0U) {
-		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 0.50f);
-		float alpha_release = 1.0f / (1.0f + damp * 400.0f);
+		float damp = CLAMP((float)an->anti_dz * 0.000016f, 0.0f, 0.08f);
+		float alpha_release = 1.0f / (1.0f + damp * 90.0f);
 
 		if (ox * filt_x[slot] < 0.0f) {
-			filt_x[slot] += 0.18f * (ox - filt_x[slot]);
+			filt_x[slot] += 0.28f * (ox - filt_x[slot]);
 		} else if (fabsf(ox) < fabsf(filt_x[slot])) {
 			filt_x[slot] += alpha_release * (ox - filt_x[slot]);
 			if (ox == 0.0f && fabsf(filt_x[slot]) < 0.002f) {
@@ -51,7 +51,7 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		}
 
 		if (oy * filt_y[slot] < 0.0f) {
-			filt_y[slot] += 0.18f * (oy - filt_y[slot]);
+			filt_y[slot] += 0.28f * (oy - filt_y[slot]);
 		} else if (fabsf(oy) < fabsf(filt_y[slot])) {
 			filt_y[slot] += alpha_release * (oy - filt_y[slot]);
 			if (oy == 0.0f && fabsf(filt_y[slot]) < 0.002f) {
@@ -65,9 +65,9 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		filt_y[slot] = oy;
 	}
 
-	/* 2. Soft Moving Deadzone (Outer dead zone): 0 = Off; 1-50% = 0.2-10.0% progressive bubble */
+	/* 2. Soft Moving Deadzone (Outer dead zone): 25% slider = previous 4% bubble (0-2.0% effective range) */
 	if (an->dz_out > 0U && (ox != 0.0f || oy != 0.0f)) {
-		float hyst = CLAMP((float)an->dz_out * 0.00002f, 0.0f, 0.10f);
+		float hyst = CLAMP((float)an->dz_out * 0.000004f, 0.0f, 0.02f);
 		if (hyst > 0.0f) {
 			float dx = filt_x[slot] - hyst_x[slot];
 			float dy = filt_y[slot] - hyst_y[slot];
@@ -76,7 +76,7 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 			if (rx >= 1.0f) {
 				hyst_x[slot] = filt_x[slot] - copysignf(hyst, dx);
 			} else {
-				float blend_x = 0.02f + 0.98f * (rx * rx);
+				float blend_x = 0.03f + 0.97f * (rx * rx);
 				hyst_x[slot] += dx * blend_x;
 			}
 
@@ -84,7 +84,7 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 			if (ry >= 1.0f) {
 				hyst_y[slot] = filt_y[slot] - copysignf(hyst, dy);
 			} else {
-				float blend_y = 0.02f + 0.98f * (ry * ry);
+				float blend_y = 0.03f + 0.97f * (ry * ry);
 				hyst_y[slot] += dy * blend_y;
 			}
 
