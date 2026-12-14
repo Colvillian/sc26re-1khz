@@ -37,6 +37,7 @@
 #include "rgbw_led.h"
 #include "charge_mode.h"
 #include "sc26re_cfg.h"
+#include "custom_stick_filter.h"
 
 /* accelerometer (v51.8), defined with its storage further down */
 static int active_index(void);
