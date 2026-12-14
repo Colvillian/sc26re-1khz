@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Balanced middle-ground return + preserved bubble */
+/* Build #8: Build 4's 90% return feel centered at 45% + preserved bubble */
 static inline void custom_apply_stick_filters(const struct remap_analog *an,
                                               float ox_in,
                                               float oy_in,
@@ -34,14 +34,13 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	float ox = ox_in;
 	float oy = oy_in;
 
-	/* 1. Return / Rebound (balanced middle range; higher = quicker/firmer return) */
+	/* 1. Build 4 Return / Rebound (45% slider = Build 4's old 90% feel; 90% = 2x headroom) */
 	if (an->anti_dz > 0U) {
-		float amt = CLAMP((float)an->anti_dz / 9000.0f, 0.0f, 1.0f);
-		float alpha_release = 0.15f + 0.40f * amt;
-		float alpha_cross = 0.20f + 0.45f * amt;
+		float damp = CLAMP((float)an->anti_dz * 0.00005556f, 0.0f, 0.50f);
+		float alpha_release = 1.0f / (1.0f + damp * 90.0f);
 
 		if (ox * filt_x[slot] < 0.0f) {
-			filt_x[slot] += alpha_cross * (ox - filt_x[slot]);
+			filt_x[slot] += 0.28f * (ox - filt_x[slot]);
 		} else if (fabsf(ox) < fabsf(filt_x[slot])) {
 			filt_x[slot] += alpha_release * (ox - filt_x[slot]);
 			if (ox == 0.0f && fabsf(filt_x[slot]) < 0.002f) {
@@ -52,7 +51,7 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		}
 
 		if (oy * filt_y[slot] < 0.0f) {
-			filt_y[slot] += alpha_cross * (oy - filt_y[slot]);
+			filt_y[slot] += 0.28f * (oy - filt_y[slot]);
 		} else if (fabsf(oy) < fabsf(filt_y[slot])) {
 			filt_y[slot] += alpha_release * (oy - filt_y[slot]);
 			if (oy == 0.0f && fabsf(filt_y[slot]) < 0.002f) {
@@ -66,7 +65,7 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		filt_y[slot] = oy;
 	}
 
-	/* 2. Holding Bubble (preserved from Build #5) */
+	/* 2. Holding Bubble (preserved) */
 	if (an->dz_out > 0U && (ox != 0.0f || oy != 0.0f)) {
 		float hyst = CLAMP((float)an->dz_out * 0.000004f, 0.0f, 0.02f);
 		if (hyst > 0.0f) {
