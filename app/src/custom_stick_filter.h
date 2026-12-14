@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Build #4 (Slider-Centered): ~25% slider = previous ~4% feel, keeping Build #1 snappy return */
+/* Build #5: Rebound centered at 45% (matches old 90%) + True Holding Bubble centered at 25% */
 static inline void custom_apply_stick_filters(const struct remap_analog *an,
                                               float ox_in,
                                               float oy_in,
@@ -34,9 +34,9 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	float ox = ox_in;
 	float oy = oy_in;
 
-	/* 1. Direct Lean (Anti-dead zone): 25% slider = previous 4% snappy return (0-8% effective range) */
+	/* 1. Direct Lean Rebound (0-90% slider; 45% midpoint = exact old 90% rebound) */
 	if (an->anti_dz > 0U) {
-		float damp = CLAMP((float)an->anti_dz * 0.000016f, 0.0f, 0.08f);
+		float damp = CLAMP((float)an->anti_dz * 0.00001778f, 0.0f, 0.16f);
 		float alpha_release = 1.0f / (1.0f + damp * 90.0f);
 
 		if (ox * filt_x[slot] < 0.0f) {
@@ -65,27 +65,21 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		filt_y[slot] = oy;
 	}
 
-	/* 2. Soft Moving Deadzone (Outer dead zone): 25% slider = previous 4% bubble (0-2.0% effective range) */
+	/* 2. True Holding Bubble (0-50% slider; 25% midpoint = 1.0% dead-still hold, zero creep) */
 	if (an->dz_out > 0U && (ox != 0.0f || oy != 0.0f)) {
 		float hyst = CLAMP((float)an->dz_out * 0.000004f, 0.0f, 0.02f);
 		if (hyst > 0.0f) {
 			float dx = filt_x[slot] - hyst_x[slot];
 			float dy = filt_y[slot] - hyst_y[slot];
 
-			float rx = MIN(fabsf(dx) / hyst, 1.0f);
-			if (rx >= 1.0f) {
-				hyst_x[slot] = filt_x[slot] - copysignf(hyst, dx);
-			} else {
-				float blend_x = 0.03f + 0.97f * (rx * rx);
-				hyst_x[slot] += dx * blend_x;
+			if (fabsf(dx) > hyst) {
+				float target_x = filt_x[slot] - copysignf(hyst, dx);
+				hyst_x[slot] += 0.25f * (target_x - hyst_x[slot]);
 			}
 
-			float ry = MIN(fabsf(dy) / hyst, 1.0f);
-			if (ry >= 1.0f) {
-				hyst_y[slot] = filt_y[slot] - copysignf(hyst, dy);
-			} else {
-				float blend_y = 0.03f + 0.97f * (ry * ry);
-				hyst_y[slot] += dy * blend_y;
+			if (fabsf(dy) > hyst) {
+				float target_y = filt_y[slot] - copysignf(hyst, dy);
+				hyst_y[slot] += 0.25f * (target_y - hyst_y[slot]);
 			}
 
 			ox = hyst_x[slot];
