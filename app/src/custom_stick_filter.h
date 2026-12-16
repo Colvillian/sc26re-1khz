@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Build #8: Build 4's 90% return feel centered at 45% + preserved bubble */
+/* Build #9: Build #8 max return feel re-centered at 50% slider + full range up to 100% */
 static inline void custom_apply_stick_filters(const struct remap_analog *an,
                                               float ox_in,
                                               float oy_in,
@@ -34,9 +34,9 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	float ox = ox_in;
 	float oy = oy_in;
 
-	/* 1. Build 4 Return / Rebound (45% slider = Build 4's old 90% feel; 90% = 2x headroom) */
+	/* 1. Return / Rebound (50% slider = Build #8's 100% feel; 100% slider = 2x that damping) */
 	if (an->anti_dz > 0U) {
-		float damp = CLAMP((float)an->anti_dz * 0.00005556f, 0.0f, 0.50f);
+		float damp = CLAMP((float)an->anti_dz * 0.0001f, 0.0f, 1.0f);
 		float alpha_release = 1.0f / (1.0f + damp * 90.0f);
 
 		if (ox * filt_x[slot] < 0.0f) {
