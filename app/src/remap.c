@@ -1283,41 +1283,10 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 /* sticks to Steam: inner / outer dead zones rescaled to the full range */
 static void stick_dead_zones(const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y)
 {
-	float fx = (float)*x / 32767.0f, fy = (float)*y / 32767.0f;
-	float m = sqrtf(fx * fx + fy * fy);
-	float in = (float)an->dz_in * 0.0001f, out = 1.0f;
-	float k;
-	float ox, oy;
+	(void)crv;
+	float ox = (float)*x / 32767.0f;
+	float oy = (float)*y / 32767.0f;
 
-	if(crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
-	   (an->curve == 0U || an->curve == 100U))
-	{
-		return;
-	}
-	if(out < in + 0.05f)
-	{
-		out = in + 0.05f;
-	}
-	if(m <= in)
-	{
-		ox = 0.0f;
-		oy = 0.0f;
-	}
-	else
-	{
-		k = MIN((m - in) / (out - in), 1.0f);
-		if(crv != NULL)
-		{
-			/* the stick's custom curve (v51.7) replaces the exponent */
-			k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
-		}
-		else if(an->curve != 0U && an->curve != 100U)
-		{
-			k = powf(k, (float)an->curve * 0.01f);
-		}
-		ox = (fx / m) * k;
-		oy = (fy / m) * k;
-	}
 	custom_apply_stick_filters(an, ox, oy, x, y);
 }
 
@@ -1481,13 +1450,6 @@ static void pad_mousejoy(int side, const struct remap_analog *an, const struct r
 	{
 		/* stopped (or a slow drift of a resting finger): centred, no minimum output */
 		vx = vy = 0.0f;
-	}
-	else if(an->anti_dz)
-	{
-		float a = (float)an->anti_dz * 0.0001f, k = (a + (1.0f - a) * m) / m;
-
-		vx *= k;
-		vy *= k;
 	}
 	out[0] = vx;
 	out[1] = vy;
