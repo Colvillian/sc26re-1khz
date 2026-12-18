@@ -22,16 +22,6 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	static float hyst_x[2], hyst_y[2];
 	int slot = 0;
 
-	if (cfg != NULL && cfg->enabled == 0U) {
-		filt_x[slot] = ox_in;
-		filt_y[slot] = oy_in;
-		hyst_x[slot] = ox_in;
-		hyst_y[slot] = oy_in;
-		*out_x = (int16_t)CLAMP(lroundf(ox_in * 32767.0f), -32767, 32767);
-		*out_y = (int16_t)CLAMP(lroundf(oy_in * 32767.0f), -32767, 32767);
-		return;
-	}
-
 	if (slot_an[0] == an) {
 		slot = 0;
 	} else if (slot_an[1] == an) {
@@ -44,6 +34,16 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		slot = 1;
 	} else {
 		slot = 1;
+	}
+
+	if (cfg != NULL && cfg->enabled == 0U) {
+		filt_x[slot] = ox_in;
+		filt_y[slot] = oy_in;
+		hyst_x[slot] = ox_in;
+		hyst_y[slot] = oy_in;
+		*out_x = (int16_t)CLAMP(lroundf(ox_in * 32767.0f), -32767, 32767);
+		*out_y = (int16_t)CLAMP(lroundf(oy_in * 32767.0f), -32767, 32767);
+		return;
 	}
 
 	uint16_t attack_val   = (cfg != NULL) ? cfg->attack   : 2500U;
