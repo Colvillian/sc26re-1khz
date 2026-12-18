@@ -5,8 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Build #12: Matched whip/return curve (50% mid) + scaled holding bubble (0..6% radius) */
+/* Build #12 + separate filter struct support:
+ * - When cfg != NULL and cfg->enabled == 0: pass through untouched.
+ * - When cfg != NULL and cfg->enabled != 0: read attack, release, reversal, bubble (0..10000).
+ * - When cfg == NULL: fall back to 2500 (25%) baseline for prototyping.
+ */
 static inline void custom_apply_stick_filters(const struct remap_analog *an,
+                                              const struct remap_stick_filter *cfg,
                                               float ox_in,
                                               float oy_in,
                                               int16_t *out_x,
@@ -16,6 +21,16 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 	static float filt_x[2], filt_y[2];
 	static float hyst_x[2], hyst_y[2];
 	int slot = 0;
+
+	if (cfg != NULL && cfg->enabled == 0U) {
+		filt_x[slot] = ox_in;
+		filt_y[slot] = oy_in;
+		hyst_x[slot] = ox_in;
+		hyst_y[slot] = oy_in;
+		*out_x = (int16_t)CLAMP(lroundf(ox_in * 32767.0f), -32767, 32767);
+		*out_y = (int16_t)CLAMP(lroundf(oy_in * 32767.0f), -32767, 32767);
+		return;
+	}
 
 	if (slot_an[0] == an) {
 		slot = 0;
@@ -31,29 +46,37 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		slot = 1;
 	}
 
+	uint16_t attack_val   = (cfg != NULL) ? cfg->attack   : 2500U;
+	uint16_t release_val  = (cfg != NULL) ? cfg->release  : 2500U;
+	uint16_t reversal_val = (cfg != NULL) ? cfg->reversal : 2500U;
+	uint16_t bubble_val   = (cfg != NULL) ? cfg->bubble   : 2500U;
+
 	float ox = ox_in;
 	float oy = oy_in;
 
-	/* 1. Symmetrical / Matched Return & Whip Curve (driven by Anti-dead zone slider 0..10000):
-	 * 50% (5000) = middle ground (~0.02174f release).
-	 * Below 50% opens up snappier release; above 50% scales to heavier damping.
-	 * Attack and zero-crossing follow matched rates so whips don't lurch or overshoot.
-	 */
-	float t_damp = CLAMP((float)an->anti_dz / 10000.0f, 0.0f, 1.0f);
+	float t_rel = CLAMP((float)release_val / 10000.0f, 0.0f, 1.0f);
+	float t_atk = CLAMP((float)attack_val / 10000.0f, 0.0f, 1.0f);
+	float t_rev = CLAMP((float)reversal_val / 10000.0f, 0.0f, 1.0f);
 
-	if (an->anti_dz > 0U) {
+	if (release_val > 0U || attack_val > 0U || reversal_val > 0U) {
 		float alpha_release;
-
-		if (t_damp <= 0.5f) {
-			float u = t_damp / 0.5f;
+		if (release_val == 0U) {
+			alpha_release = 1.0f;
+		} else if (t_rel <= 0.5f) {
+			float u = t_rel / 0.5f;
 			alpha_release = 0.16f + (0.02174f - 0.16f) * u;
 		} else {
-			float v = (t_damp - 0.5f) / 0.5f;
+			float v = (t_rel - 0.5f) / 0.5f;
 			alpha_release = 0.02174f + (0.006f - 0.02174f) * v;
 		}
 
-		float alpha_attack = CLAMP(0.65f - 0.35f * t_damp, 0.25f, 0.75f);
-		float alpha_cross = CLAMP(alpha_release * 2.5f, 0.02f, 0.35f);
+		float alpha_attack = (attack_val == 0U)
+			? 1.0f
+			: CLAMP(0.65f - 0.35f * t_atk, 0.25f, 0.75f);
+
+		float alpha_cross = (reversal_val == 0U)
+			? 1.0f
+			: CLAMP(0.35f - 0.33f * t_rev, 0.02f, 0.35f);
 
 		if (ox * filt_x[slot] < 0.0f) {
 			filt_x[slot] += alpha_cross * (ox - filt_x[slot]);
@@ -81,14 +104,10 @@ static inline void custom_apply_stick_filters(const struct remap_analog *an,
 		filt_y[slot] = oy;
 	}
 
-	/* 2. Scaled Holding Bubble (driven by Outer dead zone slider 0..10000):
-	 * Scales linearly from 0% (0.00f) -> 50% (0.03f / 3% stick radius) -> 100% (0.06f / 6% stick radius).
-	 * Follow-through rate matches t_damp so bubble exit stays smooth at any damping level.
-	 */
-	if (an->dz_out > 0U && (ox != 0.0f || oy != 0.0f)) {
-		float t_bub = CLAMP((float)an->dz_out / 10000.0f, 0.0f, 1.0f);
+	if (bubble_val > 0U && (ox != 0.0f || oy != 0.0f)) {
+		float t_bub = CLAMP((float)bubble_val / 10000.0f, 0.0f, 1.0f);
 		float hyst = t_bub * 0.06f;
-		float hyst_step = CLAMP(0.35f - 0.20f * t_damp, 0.12f, 0.40f);
+		float hyst_step = CLAMP(0.35f - 0.20f * t_rel, 0.12f, 0.40f);
 
 		if (hyst > 0.0f) {
 			float dx = filt_x[slot] - hyst_x[slot];
