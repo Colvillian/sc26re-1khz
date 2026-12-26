@@ -217,6 +217,7 @@ void sim_link(int up)
 {
 	if(up == link_up) return;
 	link_up = up;
+	if(up) remap_transport_reset(); /* as transport_esb.c / transport_ble.c through lizard_transport_reset() */
 	if(!up)
 	{
 		qn = 0; /* teardown drops what was waiting */
@@ -242,6 +243,8 @@ void sim_host(int32_t *out)
 	memcpy(&out[7], host_kbd, 8);
 }
 int haptics_play_feedback(uint8_t level, uint8_t channels) { ev("H %u %u", level, channels); return 0; }
+int haptics_play_pad_move(uint8_t st, uint8_t kind, bool right) { ev("P %u %u %u", st, kind, right ? 1U : 0U); return 0; }
+void haptics_pad_move_owned(bool right) { (void)right; }
 int haptics_play_feedback_at(uint8_t level, int16_t place, uint8_t c) { uint8_t g = ((c & 1) ? 4 : 0) | ((c & 2) ? 8 : 0); if(!level) return 0; if(place == 2) { ev("H %u %u", level, g); ev("H %u %u", level, c & 3); return 0; } ev("H %u %u", level, place == 1 ? c : ((c & ~3) | g)); return 0; }
 uint8_t haptics_place_channels(int16_t place, uint8_t c) { uint8_t g = ((c & 1) ? 4 : 0) | ((c & 2) ? 8 : 0); return place == 1 ? c : place == 2 ? (c | g) : ((c & ~3) | g); }
 int haptics_play_beep(uint16_t f, uint16_t ms) { ev("B %u %u", f, ms); return 0; }
@@ -329,7 +332,7 @@ int settings_load_subtree_direct(const char *sub, settings_load_direct_cb cb, vo
 
 /* ---- API for the driver ---- */
 void sim_reset_store(void) { for(int i = 0; i < NKEYS; ++i) { free(store[i].v); store[i].v = NULL; } }
-void sim_boot(void) { now_ms = 1000; evlen = 0; evlog[0] = 0; sc26re_cfg_load(); remap_init(); }
+void sim_boot(void) { now_ms = 1000; evlen = 0; evlog[0] = 0; sc26re_cfg_initialised = false; /* a power-on: what was only applied is gone */ sc26re_cfg_load(); remap_init(); }
 void sim_set_time(int64_t ms) { now_ms = ms; }
 int64_t sim_time(void) { return now_ms; }
 size_t sim_report_size(void) { return sizeof(struct controller_report); }

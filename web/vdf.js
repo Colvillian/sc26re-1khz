@@ -139,7 +139,7 @@
   function emptyProfile(name) {
     const b = new Uint8Array(PROF_SIZE), dv = new DataView(b.buffer);
     b[0] = 0xA7; b[1] = 10;
-    const nm = new TextEncoder().encode(String(name || "").slice(0, 13)); b.set(nm.slice(0, 13), 2);
+    { /* up to 13 bytes, cut at a whole character */ const e = new TextEncoder(); let o = 2; for (const ch of String(name || "")) { const n = e.encode(ch); if (o + n.length > 15) break; b.set(n, o); o += n.length; } }
     dv.setUint16(18, 5000, true); dv.setUint16(20, 5000, true);
     for (let j = 0; j < 2; j++) { dv.setInt16(22 + j * 8, -3333, true); dv.setInt16(24 + j * 8, 3333, true); dv.setInt16(26 + j * 8, 3333, true); dv.setInt16(28 + j * 8, -3333, true); }
     for (let i = 0; i < 4; i++) { const o = AN_OFF(i); dv.setUint16(o + 2, i >= 2 ? 2000 : 0, true); dv.setUint16(o + 6, i >= 2 ? 1200 : 1500, true); dv.setUint16(o + 16, 3000, true); }
@@ -433,6 +433,8 @@
       }
       { const own = S("sc26re_mode"); if (own === 0 || own === 5 || own === 8 || own === 9) { setMode(own); } }
       inv();
+      /* v51.23: Steam's trackpad haptic intensity (0 off, 1 low, 2 medium, 3 high) = the pad's finger haptics */
+      if (pad && shiftG == null) { const hi = S("haptic_intensity"); if (hi != null) b[3749 + i - 2] = [1, 2, 0, 4][Math.max(0, Math.min(3, hi))]; }
       /* inputs of the mode */
       const m = b[ao];
       const slices = (() => {
@@ -718,6 +720,8 @@
       else add("click", pad ? (i === 2 ? 26 : 22) : (i === 0 ? 15 : 5), soft);
       if (pad) add("touch", i === 2 ? 25 : 21);
       if (m !== 11 && u16(b, ao + 12)) { add("edge", 60 + i); set.push(["edge_binding_radius", String(Math.round(u16(b, ao + 12) / 10000 * 32767))]); }
+      /* v51.23: the pad's finger haptics as Steam's haptic intensity (0 off, 1 low, 2 medium, 3 high) */
+      if (pad && m !== 0) { const pm = b[3749 + i - 2] & 7; set.push(["haptic_intensity", String(pm === 1 ? 0 : pm === 2 ? 1 : pm === 4 ? 3 : 2)]); }
       if (m === 0 && (pad || layer) && !inp.length) return null;
       return addGroup(mode, inp, set);
     };

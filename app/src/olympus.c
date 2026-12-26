@@ -19,13 +19,17 @@
 #include "analog.h"
 #include "haptics.h"
 #include "ibex_settings_registry.h"
+#include "imu.h"
 #include "olympus.h"
+#include "pad_even.h"
+#include "triton_state_report.h"
 #if CONFIG_IBEX_OLYMPUS_I2C_FREQ_KHZ != 400
 #include <hal/nrf_twim.h>
 #endif
 #include "olympus_config.h"
 #include "puck_interface.h"
 #include "sc26re_cfg.h"
+#include "hwtest.h"
 
 LOG_MODULE_REGISTER(olympus);
 
@@ -40,16 +44,10 @@ LOG_MODULE_REGISTER(olympus);
 #define OLYMPUS_CLICK_RELEASE_THRESHOLD 680 /* OFW 6AE90BC5 (was 400) */
 #define OLYMPUS_PRESSURE_MAX INT16_MAX
 #define OLYMPUS_PRESSURE_FILTER_WEIGHT 4
-#define OLYMPUS_PRESSURE_CURVE_TRIM 0.05f
-#define OLYMPUS_PRESSURE_CURVE_SPAN 0.90f
-#define OLYMPUS_PRESSURE_ACTIVE_HYSTERESIS 0.08f
-#define OLYMPUS_PRESSURE_SCALE_REFERENCE 2000.0f
 #define OLYMPUS_GRIP_BASE_THRESHOLD 225
 #define OLYMPUS_GRIP_THRESHOLD_PER_PERCENT 9
 #define OLYMPUS_GRIP_TOUCH_PERCENT CONFIG_IBEX_GRIP_TOUCH_PERCENT
 #define OLYMPUS_GRIP_RELEASE_PERCENT 80
-#define OLYMPUS_GRIP_NO_SOURCE_SCALE_NUMERATOR 3
-#define OLYMPUS_GRIP_NO_SOURCE_SCALE_DENOMINATOR 2
 #define OLYMPUS_DESCRIPTOR_ADDRESS 0x20
 #define OLYMPUS_VENDOR_ID 0x0488
 #define OLYMPUS_PRODUCT_ID_A 0xd0c1
@@ -153,6 +151,361 @@ static float one_euro_step(struct one_euro_filter *f, float value, float rate_hz
 	return f->x;
 }
 
+/*
+ * Valve's trackpad position step (OFW 6AE90BC5 0x1c0b0 and what it calls), ported operation for
+ * operation so the float results match bit for bit (checked against the stock binary in an ARM
+ * emulator, tools/ofw_emu): normalised position -> +-16383, the One Euro filter (setting 65),
+ * the trackball rotation (settings 24 and 2, opposite ways on the two pads), x2, the touch
+ * stabiliser (setting 80 = 2), y inverted.
+ */
+struct ofw_lowpass
+{
+	float y;
+	float prev;
+	bool primed;
+};
+
+struct ofw_euro
+{
+	float rate;
+	float min_cutoff;
+	float beta;
+	float d_cutoff;
+	struct ofw_lowpass x;
+	struct ofw_lowpass dx;
+	float cutoff;
+	float a_d;
+};
+
+/* 0x45232: holds the position after a touch until the finger has moved, then eases back */
+struct ofw_stab
+{
+	int8_t mode;   /* 0 none, 1 holding, 2 following */
+	uint8_t last;  /* the flags of the previous step (bit 0 = touched) */
+	int32_t x0;    /* the position given out last */
+	int32_t y0;
+	int32_t px;    /* the raw position of the previous step */
+	int32_t py;
+};
+
+#define OFW_STAB_MOVE 4369 /* stock config 0x5e4d7: leave the hold after this distance */
+#define OFW_STAB_SPEED 0   /* ... and ease back while the finger moves faster than this */
+
+static float ofw_alpha(float cutoff, float rate)
+{
+	float tau = 1.0f / (cutoff * 6.2831855f);
+	float te = 1.0f / rate;
+
+	return 1.0f / (tau / te + 1.0f);
+}
+
+static float ofw_lowpass_step(struct ofw_lowpass *f, float v, float a)
+{
+	if(!f->primed)
+	{
+		f->primed = true;
+		f->y = v;
+	}
+	f->prev = v;
+	f->y = fmaf(v, a, (1.0f - a) * f->y);
+	return f->y;
+}
+
+static void ofw_euro_reset(struct ofw_euro *f)
+{
+	*f = (struct ofw_euro){ .rate = 250.0f, .min_cutoff = 0.001f, .beta = 0.1f, .d_cutoff = 1.2f };
+	f->a_d = ofw_alpha(f->d_cutoff, f->rate);
+}
+
+static float ofw_euro_step(struct ofw_euro *f, float v)
+{
+	float d = f->x.primed ? (v - f->x.prev) * f->rate : 0.0f;
+	float c;
+
+	d = ofw_lowpass_step(&f->dx, d, f->a_d);
+	c = fmaf(f->beta, fabsf(d), f->min_cutoff);
+	if(f->cutoff > c)
+	{
+		float decayed = f->cutoff * 0.99f;
+
+		if(decayed >= c)
+		{
+			c = decayed;
+		}
+	}
+	f->cutoff = c;
+	return ofw_lowpass_step(&f->x, v, ofw_alpha(c, f->rate));
+}
+
+/* 0x45080: |(dx, dy)| without a square root, in the same units */
+static uint32_t ofw_distance(int32_t a, int32_t b)
+{
+	uint32_t hi, lo, r;
+
+	a = a < 0 ? -a : a;
+	b = b < 0 ? -b : b;
+	if(b > a)
+	{
+		lo = (uint32_t)a;
+		hi = (uint32_t)b;
+	}
+	else
+	{
+		lo = (uint32_t)b;
+		hi = (uint32_t)a;
+	}
+	r = 1007U * hi + 441U * lo;
+	if(hi < (lo << 4))
+	{
+		r -= 40U * hi;
+	}
+	return (r + 512U) >> 10;
+}
+
+/* 0x450b8: follow the finger's movement from the last output, easing 1/8 of the gap per step */
+static void ofw_stab_follow(struct ofw_stab *s, int32_t x, int32_t y, int32_t *ox, int32_t *oy)
+{
+	int32_t dx = x - s->px;
+	int32_t dy = y - s->py;
+	int32_t fx = s->x0 + dx;
+	int32_t fy = s->y0 + dy;
+
+	if(ofw_distance(dx, dy) > OFW_STAB_SPEED)
+	{
+		if(fx != x)
+		{
+			int32_t t = (x - fx) >> 3;
+
+			fx += fx < x ? t + 1 : t - 1;
+		}
+		if(fy != y)
+		{
+			int32_t t = (y - fy) >> 3;
+
+			fy += fy < y ? t + 1 : t - 1;
+		}
+	}
+	*ox = fx;
+	*oy = fy;
+}
+
+/* 0x4512c for a touched pad (the only way the stock step calls it) */
+static void ofw_stab_step(struct ofw_stab *s, int32_t *x, int32_t *y)
+{
+	const int32_t rx = *x, ry = *y;
+
+	if(!(s->last & 1U))
+	{
+		s->mode = 1; /* touch-down: hold here */
+	}
+	else if(s->mode == 1)
+	{
+		if(ofw_distance(rx - s->x0, ry - s->y0) > OFW_STAB_MOVE)
+		{
+			s->mode = 2;
+			ofw_stab_follow(s, rx, ry, x, y);
+		}
+		else
+		{
+			*x = s->x0;
+			*y = s->y0;
+		}
+	}
+	else if(s->mode == 2)
+	{
+		ofw_stab_follow(s, rx, ry, x, y);
+	}
+	else
+	{
+		return;
+	}
+	s->last = 1U;
+	s->x0 = *x;
+	s->y0 = *y;
+	s->px = rx;
+	s->py = ry;
+}
+
+/* sin, cos x 8192 per degree for 0..4 and per 5 degrees for 0..355: the stock tables 0x56da0 and
+ * 0x56db4, as they are (rounded their own way, so not computed here) */
+static const int16_t ofw_trig1[5][2] = { {0, 8192}, {142, 8190}, {285, 8187}, {428, 8180}, {571, 8172} };
+static const int16_t ofw_trig5[72][2] = {
+	{0, 8192}, {713, 8160}, {1422, 8067}, {2120, 7912}, {2801, 7697}, {3462, 7424}, {4095, 7094}, {4698, 6710}, {5265, 6275}, {5792, 5792}, {6275, 5265}, {6710, 4698}, {7094, 4096}, {7424, 3462}, {7697, 2801}, {7912, 2120}, {8067, 1422}, {8160, 713}, {8191, 0}, {8160, -713}, {8067, -1422}, {7912, -2120}, {7697, -2801}, {7424, -3462}, {7094, -4095}, {6710, -4698}, {6275, -5265}, {5792, -5792}, {5265, -6275}, {4698, -6710}, {4096, -7094}, {3462, -7424}, {2801, -7697}, {2120, -7912}, {1422, -8067}, {713, -8160}, {0, -8191}, {-713, -8160}, {-1422, -8067}, {-2120, -7912}, {-2801, -7697}, {-3462, -7424}, {-4095, -7094}, {-4698, -6710}, {-5265, -6275}, {-5792, -5792}, {-6275, -5265}, {-6710, -4698}, {-7094, -4096}, {-7424, -3462}, {-7697, -2801}, {-7912, -2120}, {-8067, -1422}, {-8160, -713}, {-8191, 0}, {-8160, 713}, {-8067, 1422}, {-7912, 2120}, {-7697, 2801}, {-7424, 3462}, {-7094, 4095}, {-6710, 4698}, {-6275, 5265}, {-5792, 5792}, {-5265, 6275}, {-4698, 6710}, {-4096, 7094}, {-3462, 7424}, {-2801, 7697}, {-2120, 7912}, {-1422, 8067}, {-713, 8160} };
+
+/* 0x3c3c0 */
+static void ofw_rotate(int32_t *x, int32_t *y, int32_t angle)
+{
+	int32_t s, c, nx, ny;
+
+	if(angle < 0)
+	{
+		angle += 360;
+	}
+	if((uint32_t)(angle - 5) <= 350U)
+	{
+		s = ofw_trig5[angle / 5][0];
+		c = ofw_trig5[angle / 5][1];
+	}
+	else if(angle <= 4)
+	{
+		s = ofw_trig1[angle][0];
+		c = ofw_trig1[angle][1];
+	}
+	else
+	{
+		s = -ofw_trig1[360 - angle][0];
+		c = ofw_trig1[360 - angle][1];
+	}
+	nx = s * *y + c * *x;
+	ny = c * *y - s * *x;
+	*x = (nx < 0 ? nx + 8191 : nx) >> 13;
+	*y = (ny < 0 ? ny + 8191 : ny) >> 13;
+}
+
+/*
+ * Valve's trackpad core (stock 0x3d590): electrodes -> touch and a normalised 0..1 position, ported
+ * operation for operation (tools/ofw_emu checks it against the stock binary). Differences from
+ * this firmware's earlier version: the edge pressure pairs each axis' peak with the OTHER axis'
+ * position (as the stock code does), the release blend uses the stock lerp / fma rounding.
+ */
+struct ofw_core
+{
+	bool touched;     /* [0] */
+	float nx;         /* [4] */
+	float ny;         /* [8] */
+	int32_t tp;       /* [12] touch pressure */
+	int32_t ftp;      /* [16] filtered touch pressure */
+	float blend;      /* [20] */
+	int16_t thr_on;   /* [28] setting 72 */
+	int16_t thr_off;  /* [30] setting 73 */
+	bool cal_on;      /* [32] setting 66 > 0 */
+};
+
+/* 0x3c380 */
+static float ofw_lerp(float x, float x0, float x1, float y0, float y1)
+{
+	float t = (x - x0) / (x1 - x0);
+	float u = 1.0f;
+
+	if(!(t > 1.0f))
+	{
+		u = t >= 0.0f ? t : 0.0f;
+	}
+	return fmaf(u, y1 - y0, y0);
+}
+
+/* 0x4fc3c */
+static float ofw_centroid(const int32_t *v)
+{
+	int32_t w = 0, t = 0;
+
+	for(int i = 0; i < 8; ++i)
+	{
+		w += i * v[i];
+		t += v[i];
+	}
+	return ((float)w / (float)t) / 7.0f;
+}
+
+static float ofw_edge(float v)
+{
+	float d = fabsf(v - 0.5f);
+
+	if(d > 0.35f)
+	{
+		float e = d - 0.35f;
+		float a = (e * 7.0f) * e;
+
+		v = v > 0.5f ? v + a : v - a;
+	}
+	return v;
+}
+
+/* 0x3d544 */
+static int32_t ofw_edge_pressure(int32_t peak, float v)
+{
+	float d = fabsf(v - 0.5f);
+
+	if(d > 0.35f)
+	{
+		return (int32_t)((float)peak * ofw_lerp(d, 0.35f, 0.5f, 1.0f, 3.0f));
+	}
+	return peak;
+}
+
+__attribute__((noinline, used)) void olympus_pad_core(struct ofw_core *c, const int32_t *xs,
+                                                      const int32_t *ys, const float *cal)
+{
+	const float px = c->nx, py = c->ny;
+	int32_t a[8], b[8], pa = INT32_MIN, pb = INT32_MIN, ea, eb;
+	float x, y;
+
+	for(int i = 0; i < 8; ++i)
+	{
+		a[i] = MAX(xs[i], 40) - 40;
+		pa = MAX(pa, a[i]);
+		b[i] = MAX(ys[i], 40) - 40;
+		pb = MAX(pb, b[i]);
+	}
+	if(!c->touched && c->thr_on > 3 * MAX(pa, pb))
+	{
+		c->nx = 0.5f;
+		c->ny = 0.5f;
+		return;
+	}
+	x = ofw_edge(ofw_centroid(a));
+	if(c->cal_on)
+	{
+		x = (x - cal[0]) / cal[1];
+	}
+	c->nx = x;
+	y = ofw_edge(ofw_centroid(b));
+	if(c->cal_on)
+	{
+		y = (y - cal[2]) / cal[3];
+	}
+	c->ny = y;
+	ea = ofw_edge_pressure(pa, y);
+	eb = ofw_edge_pressure(pb, x);
+	c->tp = MAX(eb, ea);
+	if(!c->touched)
+	{
+		c->ftp = c->tp;
+		c->touched = c->tp > c->thr_on;
+	}
+	else
+	{
+		int32_t f = (7 * c->ftp + c->tp) / 8;
+		float blend = 1.0f;
+
+		c->ftp = f;
+		if(c->tp > c->thr_off && c->thr_off < f - 200 && c->tp < f - 200)
+		{
+			blend = ofw_lerp((float)c->tp, (float)c->thr_off, (float)(f - 200), 0.2f, 1.0f);
+		}
+		c->blend = blend;
+		c->nx = fmaf(x - px, blend, px);
+		c->ny = fmaf(y - py, blend, py);
+		c->touched = c->tp > c->thr_off;
+	}
+	if(!c->touched)
+	{
+		c->nx = 0.5f;
+		c->ny = 0.5f;
+	}
+}
+
+struct olympus_steam_pad
+{
+	bool filter;     /* setting 65 */
+	bool rotate;     /* setting 24 */
+	int16_t angle;   /* setting 2, degrees */
+	bool stabilise;  /* setting 80 == 2 */
+	bool stock;      /* Stock trackpads: Valve's filter at its fixed 250/s */
+	int16_t strength; /* this firmware's smoothing 1..10 (5 = Valve's) */
+	float rate_hz;   /* this firmware's filter: the measured frame rate */
+};
+
 struct olympus_pad_state
 {
 	bool touched;
@@ -175,34 +528,17 @@ struct olympus_pad_state
 	struct one_euro_filter euro_x;
 	struct one_euro_filter euro_y;
 	uint32_t euro_last_cycles;
+	struct ofw_core core;
+	struct ofw_euro ofw_x;
+	struct ofw_euro ofw_y;
+	struct ofw_stab stab;
 	int32_t filtered_touch_pressure;
 	int16_t filtered_pressure;
-};
-
-struct olympus_axis_calibration
-{
-	float x_offset;
-	float x_scale;
-	float y_offset;
-	float y_scale;
 };
 
 static struct olympus_pad_state left_pad;
 static struct olympus_pad_state right_pad;
 
-static const struct olympus_axis_calibration left_axis_cal = {
-	.x_offset = -0.01f,
-	.x_scale = 0.90f,
-	.y_offset = 0.05f,
-	.y_scale = 0.91f,
-};
-
-static const struct olympus_axis_calibration right_axis_cal = {
-	.x_offset = 0.11f,
-	.x_scale = 0.88f,
-	.y_offset = 0.05f,
-	.y_scale = 0.91f,
-};
 
 static int16_t registry_setting_or_default(uint8_t id, int16_t fallback)
 {
@@ -260,113 +596,159 @@ static int32_t scaled_setting_or_default(uint8_t id, int16_t fallback)
 	return MAX(scaled, fallback);
 }
 
-static bool pad_pressure_calibration(bool right, float *low, float *high, float *scale)
+/*
+ * v51.22: the pad pressure exactly as Valve's 6AE90BC5 computes it (init 0x1c1ec / 0x3c54c, step
+ * 0x1c274 / 0x3c590), checked against it in tools/ofw_emu/prs_test.py:
+ *  - normalised = (filtered - (min + 5 % of range)) / (range - 10 % of range), no clamp;
+ *  - click on above activation + 0.08, off below activation - 0.08 (strict, no clamp);
+ *  - click pressure setting below 0 = activation 100 % (it was "click off" here);
+ *  - report = usat15(trunc(scale / 2000 * 32767 * normalised));
+ *  - off when there is no calibration, mode 1 with min 0x7fff, or scale 0.
+ */
+struct ofw_prs
 {
-	enum calibration_side side = right ? CALIBRATION_RIGHT : CALIBRATION_LEFT;
-	struct pressure_calibration calibration;
+	bool on;
+	float min, max;
+	float act, hyst;
+	float k;
+};
 
-	if(calibration_pressure_snapshot(side, &calibration))
-	{
-		if(calibration.mode == 128U)
-		{
-			*low = 0.0f;
-			*high = (float)calibration.max - (float)calibration.min;
-		}
-		else if(calibration.mode == 1U)
-		{
-			*low = calibration.min;
-			*high = calibration.max;
-		}
-		else
-		{
-			*low = 0.0f;
-			*high = 0.0f;
-			*scale = 0.0f;
-			return false;
-		}
-		*scale = calibration.pressure_scale;
-		return *scale != 0.0f;
-	}
-
-	*low = 0.0f;
-	*high = 0.0f;
-	*scale = 0.0f;
-	return false;
-}
-
-static float pad_pressure_normalized(bool right, int16_t filtered_pressure)
+static int32_t ofw_f2i(float v)       /* vcvt.s32.f32: truncate, saturate, NaN = 0 */
 {
-	float low;
-	float high;
-	float scale;
-	float range;
-
-	if(!pad_pressure_calibration(right, &low, &high, &scale))
-	{
-		return 0.0f;
-	}
-	ARG_UNUSED(scale);
-	range = high - low;
-	if(range <= 0.0f)
-	{
-		return 0.0f;
-	}
-	/* OFW 6AE90BC5 (0x1c1ec) disables the [0,1] clamp of this curve: pressing harder than the
-	 * calibrated max keeps rising, so the report reaches 32767 (usat) like stock. */
-	return CLAMP(((float)filtered_pressure - (low + OLYMPUS_PRESSURE_CURVE_TRIM * range)) /
-	                 (OLYMPUS_PRESSURE_CURVE_SPAN * range),
-	             0.0f, 64.0f);
-}
-
-static bool pad_pressure_activation(bool right, float *activation)
-{
-	uint8_t id = right ? IBEX_SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE
-	                   : IBEX_SETTING_LEFT_TRACKPAD_CLICK_PRESSURE;
-	int16_t percent = registry_setting_or_default(id, 40);
-
-	if(percent < 0)
-	{
-		*activation = 0.0f;
-		return false;
-	}
-
-	*activation = (float)CLAMP(percent, 0, 100) / 100.0f;
-	return true;
-}
-
-static bool pad_pressure_enabled(bool right, float *activation)
-{
-	float low;
-	float high;
-	float scale;
-
-	return pad_pressure_activation(right, activation) &&
-	       pad_pressure_calibration(right, &low, &high, &scale);
-}
-
-static int32_t pad_click_threshold(bool right, bool active)
-{
-	float low;
-	float high;
-	float scale;
-	float activation;
-	float normalized_threshold;
-
-	if(!pad_pressure_activation(right, &activation) ||
-	   !pad_pressure_calibration(right, &low, &high, &scale))
+	if(!(v == v))
 	{
 		return 0;
 	}
-	normalized_threshold = CLAMP(activation + (active ? -OLYMPUS_PRESSURE_ACTIVE_HYSTERESIS
-	                                                  : OLYMPUS_PRESSURE_ACTIVE_HYSTERESIS),
-	                             0.0f, 1.0f);
-	ARG_UNUSED(scale);
-	return (int32_t)(low + (high - low) * (OLYMPUS_PRESSURE_CURVE_TRIM +
-	                                       OLYMPUS_PRESSURE_CURVE_SPAN * normalized_threshold));
+	if(v >= 2147483520.0f)
+	{
+		return INT32_MAX;
+	}
+	if(v <= -2147483648.0f)
+	{
+		return INT32_MIN;
+	}
+	return (int32_t)v;
+}
+
+__attribute__((noinline)) void olympus_pad_pressure_init(struct ofw_prs *p, uint16_t mode, int16_t cmin,
+                                                         int16_t cmax, uint16_t scale, int16_t setting)
+{
+	int32_t first, second;
+
+	*p = (struct ofw_prs){ 0 };
+	if(mode == 1U)
+	{
+		first = cmax;
+		second = cmin;
+	}
+	else if(mode == 128U)
+	{
+		first = (int16_t)(cmax - cmin);
+		second = 0;
+	}
+	else
+	{
+		return;
+	}
+	if(second == 0x7fff || scale == 0U)
+	{
+		return;
+	}
+	p->on = true;
+	p->min = (float)second;
+	p->max = (float)first;
+	p->act = (setting < 0 ? 100.0f : (float)setting) / 100.0f;
+	p->hyst = 8.0f / 100.0f;
+	p->k = (float)scale / 2000.0f;
+}
+
+__attribute__((noinline)) uint16_t olympus_pad_pressure_step(const struct ofw_prs *p, int16_t filtered,
+                                                             bool *click)
+{
+	float v = (float)filtered;
+	float mn = p->min, mx = p->max;
+	float range, t, span, n;
+
+	if(!p->on)
+	{
+		*click = false;
+		return 0;
+	}
+	if(mx == 0.0f)
+	{
+		mn = mx = v;
+	}
+	range = mx - mn;
+	if(range == 0.0f)
+	{
+		n = 0.0f;
+	}
+	else
+	{
+		t = (5.0f * 0.01f) * range;
+		span = fmaf(-t, 2.0f, range);
+		n = (v - (mn + t)) / span;
+		if(*click)
+		{
+			if(p->act - p->hyst > n)
+			{
+				*click = false;
+			}
+		}
+		else if(p->act + p->hyst < n)
+		{
+			*click = true;
+		}
+	}
+	return (uint16_t)CLAMP(ofw_f2i((p->k * 32767.0f) * n), 0, INT16_MAX);
+}
+
+static void pad_pressure_setup(bool right, struct ofw_prs *p)
+{
+	enum calibration_side side = right ? CALIBRATION_RIGHT : CALIBRATION_LEFT;
+	uint8_t id = right ? IBEX_SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE
+	                   : IBEX_SETTING_LEFT_TRACKPAD_CLICK_PRESSURE;
+	struct pressure_calibration c;
+
+	if(!calibration_pressure_snapshot(side, &c))
+	{
+		*p = (struct ofw_prs){ 0 };
+		return;
+	}
+	olympus_pad_pressure_init(p, c.mode, c.min, c.max, c.pressure_scale,
+	                          registry_setting_or_default(id, 40));
+}
+
+/* debug only: the raw pressure the click turns on (or off, active) at */
+static int32_t pad_click_threshold(const struct ofw_prs *p, bool active)
+{
+	float range = p->max - p->min;
+	float t = (5.0f * 0.01f) * range;
+	float n = active ? p->act - p->hyst : p->act + p->hyst;
+
+	if(!p->on)
+	{
+		return 0;
+	}
+	return ofw_f2i(p->min + t + n * fmaf(-t, 2.0f, range));
+}
+
+/* stock 0x3d094: on = (percent * 0.5 + 12.5) / 100 * 1800, off = release % / 100 * on, in floats
+ * truncated (the integer 9 * percent + 225 used before came out 1 higher at a few percents) */
+__attribute__((noinline)) void olympus_grip_thresholds(uint16_t percent, uint16_t release,
+                                                      uint16_t *on, uint16_t *off)
+{
+	float a = fmaf((float)percent, 0.5f, 12.5f);
+	uint32_t o = (uint32_t)((a / 100.0f) * 1800.0f);
+
+	*on = (uint16_t)o;
+	*off = (uint16_t)(uint32_t)(((float)release / 100.0f) * (float)(int32_t)*on);
 }
 
 static int32_t grip_touch_threshold(void)
 {
+	uint16_t on, off;
+
 	if(cap_user_grip_on > 0)
 	{
 		return cap_user_grip_on;
@@ -374,48 +756,52 @@ static int32_t grip_touch_threshold(void)
 	int16_t percent = registry_setting_or_default(IBEX_SETTING_OLYMPUS_GRIP_TOUCH_PERCENT,
 	                                              OLYMPUS_GRIP_TOUCH_PERCENT);
 
-	return MAX((int32_t)percent, 0) * OLYMPUS_GRIP_THRESHOLD_PER_PERCENT +
-	       OLYMPUS_GRIP_BASE_THRESHOLD;
+	olympus_grip_thresholds((uint16_t)MAX(percent, 0), 0, &on, &off);
+	return on;
 }
 
 static int32_t grip_release_threshold(int32_t touch_threshold)
 {
+	uint16_t on, off;
 	int16_t percent = registry_setting_or_default(IBEX_SETTING_OLYMPUS_GRIP_RELEASE_PERCENT,
 	                                              OLYMPUS_GRIP_RELEASE_PERCENT);
 
 	percent = CLAMP(percent, 0, 100);
-	return (touch_threshold * percent) / 100;
+	on = (uint16_t)CLAMP(touch_threshold, 0, UINT16_MAX);
+	off = (uint16_t)(uint32_t)(((float)percent / 100.0f) * (float)(int32_t)on);
+	return off;
 }
 
-static bool external_source_present(void)
-{
-	if(transport_usb_attached() || puck_interface_active())
-	{
-		return true;
-	}
+/*
+ * v51.22: on battery Valve's driver (0x3d1e8) scales the readings up, as they come out lower
+ * without a charger's ground: trackpad electrodes x1.25, pad click x1.2, grip x1.5 (float,
+ * truncated). On a charger or cable (its BC1.2 detection found a port type) it leaves them.
+ * This firmware used to scale only the grips (x3/2, and the Puck counted as a cable), so the
+ * trackpads were less sensitive than stock over the Puck and Bluetooth.
+ */
+static bool olympus_on_battery;
 
+static bool olympus_charger_detected(void)
+{
 #if CONFIG_IBEX_BATTERY
 	struct controller_battery_report report;
 
-	if(battery_get_status(&report) == 0 && report.charger_type != 0)
+	if(battery_get_status(&report) == 0)
 	{
-		return true;
+		return report.charger_type != 0;
 	}
 #endif
+	return transport_usb_attached();
+}
 
-	return false;
+static int32_t ofw_battery_scale(int32_t v, float k)
+{
+	return olympus_on_battery ? (int32_t)((float)v * k) : v;
 }
 
 static int16_t grip_raw_for_source_state(int16_t raw)
 {
-	if(external_source_present())
-	{
-		return raw;
-	}
-
-	return CLAMP(((int32_t)raw * OLYMPUS_GRIP_NO_SOURCE_SCALE_NUMERATOR) /
-	                 OLYMPUS_GRIP_NO_SOURCE_SCALE_DENOMINATOR,
-	             INT16_MIN, INT16_MAX);
+	return (int16_t)ofw_battery_scale(raw, 1.5f);
 }
 
 /*
@@ -436,7 +822,8 @@ static int16_t grip_raw_for_source_state(int16_t raw)
 static int32_t grip_drift_update(struct olympus_pad_state *state, int32_t value,
                                  int32_t touch, int32_t release)
 {
-	int32_t cap_pct = sc26re_cfg_get(SC26RE_CFG_GRIP_DRIFT);
+	/* stock grips: no drift tracking, as Valve's firmware */
+	int32_t cap_pct = sc26re_cfg_get(SC26RE_CFG_GRIP_STOCK) == 1 ? 0 : sc26re_cfg_get(SC26RE_CFG_GRIP_DRIFT);
 	int64_t now = k_uptime_get();
 	int32_t cap_x16, rest, dt;
 
@@ -736,107 +1123,6 @@ static int olympus_check_descriptor(void)
 	return 0;
 }
 
-static float electrode_centroid(const int16_t *samples, bool reverse, int32_t *peak)
-{
-	int32_t weighted = 0;
-	int32_t total = 0;
-
-	*peak = 0;
-	for(int i = 0; i < 8; ++i)
-	{
-		int index = reverse ? 7 - i : i;
-		int32_t value = MAX((int32_t)samples[index] - OLYMPUS_ELECTRODE_BASELINE, 0);
-
-		weighted += i * value;
-		total += value;
-		*peak = MAX(*peak, value);
-	}
-
-	if(total == 0)
-	{
-		return 0.5f;
-	}
-
-	return ((float)weighted / (float)total) / 7.0f;
-}
-
-static float expand_edge_position(float normalized)
-{
-	float distance = fabsf(normalized - 0.5f);
-
-	if(distance > 0.35f)
-	{
-		float adjustment = (distance - 0.35f) * 7.0f * (distance - 0.35f);
-
-		normalized += normalized > 0.5f ? adjustment : -adjustment;
-	}
-
-	return normalized;
-}
-
-static float lerp_clamped(float x, float x0, float x1, float y0, float y1)
-{
-	if(x <= x0)
-	{
-		return y0;
-	}
-	if(x >= x1)
-	{
-		return y1;
-	}
-
-	return y0 + ((x - x0) * (y1 - y0)) / (x1 - x0);
-}
-
-static int32_t scale_touch_pressure_at_edge(int32_t peak, float normalized)
-{
-	float distance = fabsf(normalized - 0.5f);
-	float scale;
-
-	if(distance <= 0.35f)
-	{
-		return peak;
-	}
-
-	scale = lerp_clamped(distance, 0.35f, 0.5f, 1.0f, 3.0f);
-	return (int32_t)((float)peak * scale);
-}
-
-static void apply_axis_calibration(bool right, float *normalized_x, float *normalized_y)
-{
-	const struct olympus_axis_calibration *cal = right ? &right_axis_cal : &left_axis_cal;
-
-	*normalized_x = (*normalized_x - cal->x_offset) / cal->x_scale;
-	*normalized_y = (*normalized_y - cal->y_offset) / cal->y_scale;
-}
-
-static int16_t normalized_to_axis(float normalized)
-{
-	return CLAMP((int32_t)((normalized - 0.5f) * 65532.0f), INT16_MIN, INT16_MAX);
-}
-
-static int16_t invert_axis(int16_t axis)
-{
-	return axis == INT16_MIN ? INT16_MAX : -axis;
-}
-
-static uint16_t scale_pad_pressure(bool right, float normalized)
-{
-	float low;
-	float high;
-	float scale;
-
-	if(!pad_pressure_calibration(right, &low, &high, &scale))
-	{
-		return 0;
-	}
-	ARG_UNUSED(low);
-	ARG_UNUSED(high);
-	return CLAMP(
-	    (int32_t)(normalized * (scale / OLYMPUS_PRESSURE_SCALE_REFERENCE) * OLYMPUS_PRESSURE_MAX),
-	    0, OLYMPUS_PRESSURE_MAX);
-}
-
 /* trackpad pressure calibration (remapper page): 1 = pads untouched, 2 = pressed hard, 3 = save */
 #define PRS_CAL_MIN_SPAN 100
 static volatile uint8_t prs_cal_stage;
@@ -940,6 +1226,99 @@ void olympus_pressure_cal_state(uint8_t out[10])
 	sys_put_le16((uint16_t)CLAMP(prs_last_min[1], INT16_MIN, INT16_MAX), &out[8]);
 }
 
+/* what Steam (and this firmware's settings) ask of the position step, read once per frame */
+static struct olympus_steam_pad olympus_steam_pad_settings(struct olympus_pad_state *state)
+{
+	struct olympus_steam_pad sp = { 0 };
+	int16_t smoothing;
+	uint32_t now = k_cycle_get_32();
+
+	sp.stock = sc26re_cfg_get(SC26RE_CFG_TP_STOCK) == 1;
+	smoothing = sp.stock ? SC26RE_CFG_AUTO : sc26re_cfg_get(SC26RE_CFG_TP_SMOOTHING);
+	sp.filter = smoothing == SC26RE_CFG_AUTO ?
+	                registry_setting_or_default(SETTING_TRACKPAD_FILT_CTRL, 1) != 0 :
+	                smoothing > 0;
+	sp.strength = smoothing == SC26RE_CFG_AUTO ? 5 : smoothing;
+	sp.rotate = registry_setting_or_default(SETTING_SMOOTH_ABSOLUTE_MOUSE, 0) != 0;
+	sp.angle = registry_setting_or_default(SETTING_TRACKBALL_ROTATION_ANGLE, 0);
+	sp.stabilise = registry_setting_or_default(SETTING_STABILIZER_ENABLED, 0) == 2;
+	sp.rate_hz = OLYMPUS_EURO_DEFAULT_RATE_HZ;
+	if(state->euro_x.primed)
+	{
+		uint32_t us = k_cyc_to_us_floor32(now - state->euro_last_cycles);
+
+		if(us >= 200U && us <= 20000U)
+		{
+			sp.rate_hz = 1000000.0f / (float)us;
+		}
+	}
+	state->euro_last_cycles = now;
+	return sp;
+}
+
+/*
+ * The position step (stock 0x1c0b0): normalised 0..1 -> report units. Stock trackpads: exactly
+ * Valve's. Otherwise only the filter differs: this firmware's (strength, measured frame rate).
+ * Not inlined so the emulator test (tools/ofw_emu) can call it next to Valve's.
+ */
+__attribute__((noinline, used)) void olympus_pad_position(struct olympus_pad_state *state, bool right,
+                                                          bool touched, float nx, float ny,
+                                                          const struct olympus_steam_pad *sp,
+                                                          int16_t *xo, int16_t *yo)
+{
+	int32_t x, y;
+	float fx, fy;
+
+	if(!touched)
+	{
+		*xo = 0;
+		*yo = 0;
+		ofw_euro_reset(&state->ofw_x);
+		ofw_euro_reset(&state->ofw_y);
+		state->euro_x.primed = false;
+		state->euro_y.primed = false;
+		state->stab = (struct ofw_stab){ 0 };
+		return;
+	}
+	if(state->ofw_x.rate == 0.0f)
+	{
+		ofw_euro_reset(&state->ofw_x);
+		ofw_euro_reset(&state->ofw_y);
+	}
+	fx = nx - 0.5f;
+	fx = fx + fx;
+	fy = ny - 0.5f;
+	fy = fy + fy;
+	x = CLAMP((int32_t)(fx * 16383.0f), -16383, 16383);
+	y = CLAMP((int32_t)(fy * 16383.0f), -16383, 16383);
+	if(sp->filter)
+	{
+		if(sp->stock)
+		{
+			x = (int32_t)ofw_euro_step(&state->ofw_x, (float)x);
+			y = (int32_t)ofw_euro_step(&state->ofw_y, (float)y);
+		}
+		else
+		{
+			euro_apply_strength(sp->strength);
+			x = (int32_t)one_euro_step(&state->euro_x, (float)x, sp->rate_hz);
+			y = (int32_t)one_euro_step(&state->euro_y, (float)y, sp->rate_hz);
+		}
+	}
+	if(sp->rotate && sp->angle != 0)
+	{
+		ofw_rotate(&x, &y, right ? sp->angle : -sp->angle);
+	}
+	x = CLAMP(x * 2, -32767, 32767);
+	y = CLAMP(y * 2, -32767, 32767);
+	if(sp->stabilise)
+	{
+		ofw_stab_step(&state->stab, &x, &y);
+	}
+	*xo = (int16_t)x;
+	*yo = (int16_t)-y;
+}
+
 static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples,
                        const int16_t *y_samples, int16_t raw_pressure, int16_t raw_click,
                        int16_t raw_grip, bool right, int16_t *x, int16_t *y, uint16_t *pressure,
@@ -959,18 +1338,32 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 	int32_t grip_touch;
 	int32_t grip_release;
 	int32_t pressure_click_threshold;
-	float normalized_pressure;
-	float pressure_activation;
+	struct ofw_prs prs;
 	float normalized_x;
 	float normalized_y;
-	bool pressure_click_enabled;
 
+	raw_click = (int16_t)ofw_battery_scale(raw_click, 1.2f);
 	noise_threshold =
 	    scaled_setting_or_default(IBEX_SETTING_TRACKPAD_NOISE_THRESHOLD, OLYMPUS_NOISE_THRESHOLD);
+	/* stock: settings 72/73 go to the touch detection as Steam sends them (it was value / 5, at least
+	 * the default, here, so Steam could not lower them) */
 	touch_threshold =
-	    scaled_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_ON, OLYMPUS_TOUCH_THRESHOLD);
+	    registry_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_ON, OLYMPUS_TOUCH_THRESHOLD);
 	release_threshold =
-	    scaled_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_OFF, OLYMPUS_RELEASE_THRESHOLD);
+	    registry_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_OFF, OLYMPUS_RELEASE_THRESHOLD);
+	{
+		/* setting tp_touch, per mille of Steam's touch / release thresholds; level 1 = unchanged,
+		 * 3 = default: closest to a controller on Valve's firmware, compared by hand side by side
+		 * on the cable. Only while a charger / USB powers the controller: on battery the pads feel
+		 * the finger less, and level 3 let go of it in the middle of a movement (47 lifts in 173 s
+		 * of touch, 2 in 47 s with level 1; Puck, v51.25 test) */
+		static const uint16_t on[] = { 1000, 1231, 1462, 1769, 2154 };
+		static const uint16_t off[] = { 1000, 1250, 1500, 1800, 2200 };
+		uint32_t level = olympus_on_battery ? 0U : CLAMP(sc26re_cfg_get(SC26RE_CFG_TP_TOUCH), 1, 5) - 1;
+
+		touch_threshold = touch_threshold * on[level] / 1000;
+		release_threshold = release_threshold * off[level] / 1000;
+	}
 	grip_touch = grip_touch_threshold();
 	grip_release = grip_release_threshold(grip_touch);
 	filtered_pressure =
@@ -978,93 +1371,41 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 	    OLYMPUS_PRESSURE_FILTER_WEIGHT;
 	state->filtered_pressure = (int16_t)filtered_pressure;
 	prs_cal_sample(right, filtered_pressure);
-	normalized_pressure = pad_pressure_normalized(right, state->filtered_pressure);
-	pressure_click_enabled = pad_pressure_enabled(right, &pressure_activation);
-	pressure_click_threshold = pad_click_threshold(right, state->pad_clicked);
+	pad_pressure_setup(right, &prs);
+	pressure_click_threshold = pad_click_threshold(&prs, state->pad_clicked);
 
-	normalized_x = expand_edge_position(electrode_centroid(x_samples, true, &peak_x));
-	normalized_y = expand_edge_position(electrode_centroid(y_samples, true, &peak_y));
-	apply_axis_calibration(right, &normalized_x, &normalized_y);
-	peak = MAX(peak_x, peak_y);
-	touch_pressure = MAX(scale_touch_pressure_at_edge(peak_x, normalized_x),
-	                     scale_touch_pressure_at_edge(peak_y, normalized_y));
-
-	if(!state->touched && touch_threshold > 3 * peak)
+	/* stock 0x3d590 via the driver 0x3d1e8: electrodes reversed as the stock parse 0x3d788 does */
 	{
-		normalized_x = 0.5f;
-		normalized_y = 0.5f;
-	}
-	else if(state->touched)
-	{
-		int32_t filtered = (7 * state->filtered_touch_pressure + touch_pressure) / 8;
-		float blend = 1.0f;
+		static const float cal_left[4] = { -0.01f, 0.90f, 0.05f, 0.91f };   /* stock 0x5673c */
+		static const float cal_right[4] = { 0.11f, 0.88f, 0.05f, 0.91f };   /* stock 0x5674c */
+		int32_t xs[8], ys[8];
 
-		state->filtered_touch_pressure = filtered;
-		if(touch_pressure > release_threshold &&
-		   release_threshold < filtered - 200 &&
-		   touch_pressure < filtered - 200)
+		for(int i = 0; i < 8; ++i)
 		{
-			blend = lerp_clamped((float)touch_pressure, (float)release_threshold,
-			                     (float)(filtered - 200), 0.2f, 1.0f);
+			xs[i] = ofw_battery_scale(x_samples[7 - i], 1.25f);
+			ys[i] = ofw_battery_scale(y_samples[7 - i], 1.25f);
 		}
-
-		normalized_x = state->filtered_x + (normalized_x - state->filtered_x) * blend;
-		normalized_y = state->filtered_y + (normalized_y - state->filtered_y) * blend;
-		state->filtered_x = normalized_x;
-		state->filtered_y = normalized_y;
-		state->touched = touch_pressure > release_threshold;
-	}
-	else
-	{
-		state->filtered_touch_pressure = touch_pressure;
-		state->filtered_x = normalized_x;
-		state->filtered_y = normalized_y;
-		state->touched = touch_pressure > touch_threshold;
-	}
-
-	if(!state->touched)
-	{
-		normalized_x = 0.5f;
-		normalized_y = 0.5f;
-		state->filtered_x = normalized_x;
-		state->filtered_y = normalized_y;
-	}
-
-	*x = normalized_to_axis(normalized_x);
-	*y = invert_axis(normalized_to_axis(normalized_y));
-
-	int16_t smoothing = sc26re_cfg_get(SC26RE_CFG_TP_SMOOTHING);
-	bool euro_on = smoothing == SC26RE_CFG_AUTO ?
-	                   registry_setting_or_default(SETTING_TRACKPAD_FILT_CTRL, 1) != 0 :
-	                   smoothing > 0;
-
-	euro_apply_strength(smoothing == SC26RE_CFG_AUTO ? 5 : smoothing);
-	if(state->touched && euro_on)
-	{
-		uint32_t now = k_cycle_get_32();
-		float rate_hz = OLYMPUS_EURO_DEFAULT_RATE_HZ;
-
-		if(state->euro_x.primed)
+		state->core.thr_on = (int16_t)touch_threshold;
+		state->core.thr_off = (int16_t)release_threshold;
+		/* stock: setting 66 turns the per-pad axis calibration on (> 0, Valve's default 1) */
+		state->core.cal_on = registry_setting_or_default(SETTING_TRACKPAD_CLIP, 1) > 0;
+		olympus_pad_core(&state->core, xs, ys, right ? cal_right : cal_left);
+		state->touched = state->core.touched;
+		normalized_x = state->core.nx;
+		normalized_y = state->core.ny;
+		touch_pressure = state->core.tp;
+		peak_x = peak_y = 0;
+		for(int i = 0; i < 8; ++i)
 		{
-			uint32_t us = k_cyc_to_us_floor32(now - state->euro_last_cycles);
-
-			if(us >= 200U && us <= 20000U)
-			{
-				rate_hz = 1000000.0f / (float)us;
-			}
+			peak_x = MAX(peak_x, MAX(xs[i], 40) - 40);
+			peak_y = MAX(peak_y, MAX(ys[i], 40) - 40);
 		}
-		state->euro_last_cycles = now;
-		/* OFW filters in +-16383 units, then doubles */
-		*x = (int16_t)CLAMP(2.0f * one_euro_step(&state->euro_x, (float)*x * 0.5f, rate_hz),
-		                    -32767.0f, 32767.0f);
-		*y = (int16_t)CLAMP(2.0f * one_euro_step(&state->euro_y, (float)*y * 0.5f, rate_hz),
-		                    -32767.0f, 32767.0f);
+		peak = MAX(peak_x, peak_y);
 	}
-	else
-	{
-		state->euro_x.primed = false;
-		state->euro_y.primed = false;
-	}
+
+	struct olympus_steam_pad sp = olympus_steam_pad_settings(state);
+
+	olympus_pad_position(state, right, state->touched, normalized_x, normalized_y, &sp, x, y);
 
 	if(!state->click_filter_initialized)
 	{
@@ -1090,23 +1431,8 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 		    click_value > stick_touch_press_threshold();
 	}
 
-	if(!pressure_click_enabled)
-	{
-		state->pad_clicked = false;
-	}
-	else if(state->pad_clicked)
-	{
-		float release_threshold =
-		    MAX(pressure_activation - OLYMPUS_PRESSURE_ACTIVE_HYSTERESIS, 0.0f);
-
-		state->pad_clicked = normalized_pressure > release_threshold;
-	}
-	else
-	{
-		float press_threshold = MIN(pressure_activation + OLYMPUS_PRESSURE_ACTIVE_HYSTERESIS, 1.0f);
-
-		state->pad_clicked = normalized_pressure >= press_threshold;
-	}
+	/* the click keeps working without a touch (as this firmware always did; stock needs a touch) */
+	*pressure = olympus_pad_pressure_step(&prs, state->filtered_pressure, &state->pad_clicked);
 
 	raw_grip = grip_raw_for_source_state(raw_grip);
 	if(!state->grip_filter_initialized)
@@ -1136,7 +1462,6 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 		}
 	}
 
-	*pressure = scale_pad_pressure(right, normalized_pressure);
 	*touched = state->touched;
 	*stick_touched = state->stick_touched;
 	*clicked = state->pad_clicked;
@@ -1173,7 +1498,7 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 	};
 }
 
-static void olympus_process_sensor_payload(const uint8_t *payload)
+static __noinline void olympus_process_sensor_payload(const uint8_t *payload)
 {
 	int16_t values[OLYMPUS_SENSOR_PAYLOAD_SIZE / sizeof(int16_t)];
 	struct controller_report next = { 0 };
@@ -1193,6 +1518,8 @@ static void olympus_process_sensor_payload(const uint8_t *payload)
 	{
 		values[i] = sys_get_le16(&payload[i * sizeof(int16_t)]);
 	}
+	olympus_on_battery = !olympus_charger_detected();
+	HWT_T(hwt_o);
 
 	/*
 	 * Stock Olympus routes the two grip-sense scalar results between the
@@ -1204,7 +1531,24 @@ static void olympus_process_sensor_payload(const uint8_t *payload)
 	decode_pad(&right_pad, &values[16], &values[24], values[32], values[36], values[34], true,
 	           &right_x, &right_y, &right_pressure, &right_touched, &right_stick_touched,
 	           &right_clicked, &right_grip_touched, &debug.right);
+	HWT_ACC_NEXT(HWT_ACC_TP_DECODE, hwt_o);
 	click_suppress_mask = registry_setting_or_default(IBEX_SETTING_OLYMPUS_CLICK_SUPPRESS_MASK, 3);
+	/* stock pressure click (0x1c860): reported only with a touch (sc26re keeps it without one) */
+	if(sc26re_cfg_get(SC26RE_CFG_PCLICK_STOCK) == 1)
+	{
+		left_clicked = left_clicked && left_touched;
+		right_clicked = right_clicked && right_touched;
+	}
+	/* stock stick touch (0x1c6a4): also on while that stick is pushed past 12000 (octagon distance) */
+	if(sc26re_cfg_get(SC26RE_CFG_STOUCH_STOCK) == 1)
+	{
+		int16_t sx, sy;
+
+		analog_stick_last(0, &sx, &sy);
+		left_stick_touched = left_stick_touched || ofw_distance(sx, sy) > 12000U;
+		analog_stick_last(1, &sx, &sy);
+		right_stick_touched = right_stick_touched || ofw_distance(sx, sy) > 12000U;
+	}
 
 	if(left_stick_touched && (click_suppress_mask & BIT(0)))
 	{
@@ -1231,6 +1575,14 @@ static void olympus_process_sensor_payload(const uint8_t *payload)
 		debug.right.pressure = right_pressure;
 		debug.right.touched = right_touched;
 		debug.right.clicked = right_clicked;
+	}
+	/* stock setting 60 pressure_mode: the pressure reading as it comes, untouched or not (0x1c88a) */
+	if(registry_setting_or_default(SETTING_PRESSURE_MODE, 0) != 0)
+	{
+		left_pressure = (uint16_t)MAX(debug.left.raw_pressure, 0);
+		right_pressure = (uint16_t)MAX(debug.right.raw_pressure, 0);
+		debug.left.pressure = left_pressure;
+		debug.right.pressure = right_pressure;
 	}
 	if(transport_usb_configured() || transport_ble_connected() || transport_esb_connected())
 	{
@@ -1278,6 +1630,7 @@ static void olympus_process_sensor_payload(const uint8_t *payload)
 		next.buttons |= BIT(CONTROLLER_BUTTON_RIGHT_GRIP_TOUCH);
 	}
 
+	next.pad_frame_us = left_touched || right_touched ? MAX((uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()), 1U) : 0U;
 	k_mutex_lock(&olympus_report_mutex, K_FOREVER);
 	olympus_report = next;
 	olympus_report_valid = true;
@@ -1286,6 +1639,7 @@ static void olympus_process_sensor_payload(const uint8_t *payload)
 	olympus_debug = debug;
 	k_mutex_unlock(&olympus_report_mutex);
 	hardware_signal_input_changed();
+	HWT_ACC(HWT_ACC_TP_REST, hwt_o);
 }
 
 static void olympus_invalidate_report(void)
@@ -1334,6 +1688,9 @@ static int olympus_read_frame(void)
 #if CONFIG_IBEX_OLYMPUS_TIMING_IN_QUAT
 	uint32_t t0 = k_cycle_get_32(), irq = tm_irq_cyc;
 #endif
+#ifdef CONFIG_IBEX_HWTEST_PERF
+	uint32_t hw_t0 = hwtest_dwt();
+#endif
 #if CONFIG_IBEX_OLYMPUS_SINGLE_READ
 	/*
 	 * Each read restarts at the frame header, so fetch header + the usual sensor
@@ -1358,7 +1715,13 @@ static int olympus_read_frame(void)
 #if CONFIG_IBEX_OLYMPUS_DEBUG_IN_QUAT
 		atomic_inc(&dbg_sensor);
 #endif
+#ifdef CONFIG_IBEX_HWTEST_PERF
+		uint32_t hw_t1 = hwtest_dwt();
+#endif
 		olympus_process_sensor_payload(&frame[5]);
+#ifdef CONFIG_IBEX_HWTEST_PERF
+		hwtest_tp(hw_t1 - hw_t0, hwtest_dwt() - hw_t1);
+#endif
 #if CONFIG_IBEX_OLYMPUS_TIMING_IN_QUAT
 		{
 			uint32_t t2 = k_cycle_get_32();
@@ -1433,7 +1796,8 @@ static uint16_t olympus_applied_period = CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS;
 
 static void olympus_apply_frame_period(void)
 {
-	uint16_t want = (uint16_t)sc26re_cfg_get(SC26RE_CFG_TP_RATE);
+	/* stock trackpads: Valve's 4 ms frames (250/s) */
+	uint16_t want = sc26re_cfg_get(SC26RE_CFG_TP_STOCK) == 1 ? 4U : (uint16_t)sc26re_cfg_get(SC26RE_CFG_TP_RATE);
 
 	if(want == olympus_applied_period || want < 1U || want > 4U)
 	{
@@ -1669,6 +2033,7 @@ int olympus_init(void)
 	k_thread_create(&olympus_thread, olympus_thread_stack,
 	                K_THREAD_STACK_SIZEOF(olympus_thread_stack), olympus_thread_entry, NULL, NULL,
 	                NULL, CONFIG_IBEX_OLYMPUS_THREAD_PRIORITY, 0, K_NO_WAIT);
+	HWT_THREAD("olympus", &olympus_thread);
 	k_thread_name_set(&olympus_thread, "olympus");
 	atomic_set(&olympus_ready, 1);
 	LOG_INF("Olympus configured at I2C address 0x%02x", olympus_i2c.addr);
@@ -1746,6 +2111,7 @@ void olympus_read_report(struct controller_report *report)
 		report->touchpad_right_x = 0;
 		report->touchpad_right_y = 0;
 		report->touchpad_right_pressure = 0;
+		report->pad_frame_us = 0;
 		report->buttons &= ~OLYMPUS_REPORT_BUTTON_MASK;
 		return;
 	}
@@ -1757,8 +2123,49 @@ void olympus_read_report(struct controller_report *report)
 	report->touchpad_right_x = olympus_report.touchpad_right_x;
 	report->touchpad_right_y = olympus_report.touchpad_right_y;
 	report->touchpad_right_pressure = olympus_report.touchpad_right_pressure;
+	report->pad_frame_us = olympus_report.pad_frame_us;
 	report->buttons |= olympus_report.buttons;
 	k_mutex_unlock(&olympus_report_mutex);
+}
+
+/* 250 reports/s (Stock report rate, Stock IMU): one reading per report already, nothing to spread */
+bool olympus_even_on(void)
+{
+	return sc26re_cfg_get(SC26RE_CFG_TP_EVEN) != 0 && sc26re_cfg_get(SC26RE_CFG_RATE_STOCK) != 1 &&
+	       !imu_stock_mode();
+}
+
+/* the trackpad positions of a finished pad report (body without the id) as they go to the PC, on every
+ * link (pad_even.h). frame_us: the report's pad_frame_us, at_us: when the PC gets it */
+void olympus_even_body(uint8_t *body, uint32_t frame_us, uint32_t at_us)
+{
+	static struct pad_even even;
+	static struct k_spinlock lock;
+	const uint32_t buttons = sys_get_le32(&body[TRITON_STATE_BUTTONS]);
+	const bool touched[2] = {
+		(buttons & BIT(CONTROLLER_BUTTON_LEFT_TOUCHPAD_TOUCH)) != 0U,
+		(buttons & BIT(CONTROLLER_BUTTON_RIGHT_TOUCHPAD_TOUCH)) != 0U,
+	};
+	static const uint8_t at[4] = { TRITON_STATE_TOUCHPAD_LEFT_X, TRITON_STATE_TOUCHPAD_LEFT_Y,
+	                               TRITON_STATE_TOUCHPAD_RIGHT_X, TRITON_STATE_TOUCHPAD_RIGHT_Y };
+	int16_t pads[4];
+	k_spinlock_key_t key;
+
+	if(!olympus_even_on())
+	{
+		return;
+	}
+	for(int i = 0; i < 4; ++i)
+	{
+		pads[i] = (int16_t)sys_get_le16(&body[at[i]]);
+	}
+	key = k_spin_lock(&lock);
+	pad_even_step(&even, frame_us, at_us, touched, pads);
+	k_spin_unlock(&lock, key);
+	for(int i = 0; i < 4; ++i)
+	{
+		sys_put_le16((uint16_t)pads[i], &body[at[i]]);
+	}
 }
 
 void olympus_get_debug_snapshot(struct olympus_debug_snapshot *snapshot)

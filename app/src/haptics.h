@@ -42,6 +42,7 @@ struct haptics_effect
 {
 	enum haptics_effect_type type;
 	uint8_t channels;
+	bool stock; /* played exactly as Valve's firmware does (haptics_stock.h) */
 	int8_t gain_db;
 	uint16_t frequency_hz;
 	uint16_t end_frequency_hz;
@@ -128,6 +129,11 @@ int haptics_play_drop_sound(void);
 int haptics_play_beep(uint16_t frequency_hz, uint16_t duration_ms);
 /* remapper / gyro feedback on the trackpad actuators: 1 tick, 2 click, 3 strong pulse */
 int haptics_play_feedback(uint8_t level, uint8_t channels);
+/* v51.23 remapper trackpad movement haptics: strength 1 weak .. 3 strong; kind 0 a tick of finger
+ * travel, 1 out of the centre dead zone, 2 the edge of the pad. Also tells the firmware's own
+ * (lizard mode) movement ticks of that side to stay quiet for a while. */
+int haptics_play_pad_move(uint8_t strength, uint8_t kind, bool right);
+void haptics_pad_move_owned(bool right);
 /* where a haptic goes by a place setting (0 grips, 1 trackpads, 2 both): channels on the trackpads
  * (LEFT_0 / RIGHT_0) are moved or copied to the grips of the same side */
 uint8_t haptics_place_channels(int16_t place, uint8_t pad_channels);
@@ -138,5 +144,7 @@ int haptics_play_feedback_at(uint8_t level, int16_t place, uint8_t pad_channels)
  * (1/2 trigger L/R pulled, 4/8 trackpad L/R touched, 16 turning, 128 refused), channels played
  * (0xFF: none decided) */
 int haptics_host_log(uint8_t *buf, size_t cap);
+/* firmware test (test builds only): where a command would play, -1 = dropped */
+int haptics_hwtest_route(uint8_t state, uint8_t side, bool gyro_tick);
 /* Xbox 360 output: rumble motors from the game, 0..255 */
 void haptics_xinput_rumble(uint8_t big, uint8_t small);
