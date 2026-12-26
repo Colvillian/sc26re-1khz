@@ -118,7 +118,7 @@
 <body>
 <div class="top">
   <div class="topin">
-    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-12-12d</span></div>
+    <div class="brand">SC2 <span class="hz">Remapper</span> <span class="note" id="pagever" title="page version — if it is older than expected, press Ctrl+F5">p.2026-12-23b</span></div>
     <button class="primary" id="connect">Connect controller</button>
     <span id="status" class="chip">not connected</span>
     <span id="batt" class="chip" hidden></span>
@@ -132,7 +132,7 @@
   </div>
 </div>
 <div class="wrap">
-  <nav class="views"><button class="view on" data-v="map">Buttons &amp; profiles</button><button class="view" data-v="gyro">Gyro &amp; gyro mouse</button><button class="view" data-v="ctl">Controller settings</button><button class="view" data-v="cal">Calibration</button><button class="view" data-v="ovl">Overlay</button><button class="view" data-v="help">How it works</button></nav>
+  <nav class="views"><button class="view on" data-v="map">Buttons &amp; profiles</button><button class="view" data-v="gyro">Gyro &amp; gyro mouse</button><button class="view" data-v="ctl">Controller settings</button><button class="view" data-v="cal">Calibration</button><button class="view" data-v="ovl">Overlay</button><button class="view" data-v="stock">Stock settings</button><button class="view" data-v="help">How it works</button></nav>
 
   <section id="v_map">
     <div class="panel">
@@ -178,11 +178,10 @@
       <div class="cards" style="margin-top:12px">
         <div class="card wide"><h3>Gyro on from power-on (for adapters, e.g. Brook)</h3>
           <p class="note cardnote">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller, as Valve's firmware does, with the gyro settings Steam uses (the sensor's still threshold 0: with the factory 100 a slow turn is taken for drift and the aim pulls back): it starts with the gyro on from then on, also after power-off (a little more battery without Steam). <b>Turn off</b> stores “off” again (the gyro waits for the host); the threshold stays 0. The same as in the report meter.</p>
+          <p class="note cardnote">Stock IMU (the motion sensor as Valve's firmware runs it) is on the <b>Stock settings</b> tab.</p>
           <div class="tools"><button class="primary" id="imuBootOn">Turn on</button><button id="imuBootOff">Turn off</button></div>
           <p class="note cardnote" id="imuBootSt"></p>
-          <p class="note cardnote"><b>Stock IMU</b> runs the motion sensor as Valve's firmware does: gyro and accelerometer at 250 Hz, the controller's orientation at 240 Hz, 250 reports/s, without this firmware's gyro extras (1 kHz reads, filters, dead bands, gyro range, automatic calibration; the gyro mouse does not work). For adapters that pull the aim back or misbehave with the 1 kHz data. Takes effect after the controller is switched off and on again.</p>
-          <div class="tools"><label><input type="checkbox" id="imuStock"> Stock IMU (as Valve's firmware)</label></div>
-          <p class="note cardnote" id="imuStockSt"></p></div>
+</div>
         <div class="card wide"><h3>Gyro → right stick: measure the game</h3>
           <p class="note cardnote">For games without mouse support. The controller pushes the right stick by itself while you watch the camera; from that the page works out the game’s <b>dead zone</b>, <b>turn speed</b>, <b>response curve</b> and <b>acceleration</b> and sets <b>gyro as joystick</b> so the camera follows the gyro like a mouse (1:1). Steam Input’s own stick settings are measured too, so keep them as you will play.<br>
           Each step: press its button here → switch to the game (camera free, standing still) → press <b>A</b> on the controller to start → follow the step → <b>B</b> cancels. A and B do not reach the game during a step. Look at a landmark in the middle of the screen before each turn.</p>
@@ -261,13 +260,66 @@
     </div>
   </section>
 
+  <section id="v_stock" hidden>
+    <div class="panel">
+      <p class="note" style="margin:0 0 10px">Each switch makes one part of the controller work as in Valve's firmware, without this firmware's extras for it. Everything else (1 kHz reports, the remapper, gyro mouse, Xbox mode, the other parts) stays as it is. Stored in the controller at once.</p>
+      <div class="cards">
+        <div class="card wide"><h3>STOCK CONTROLLER MODE</h3>
+          <p class="note cardnote">Turns on (or off) every switch below at once except the optional Stock report rate: the sticks, triggers, trackpads, grip sensors and the IMU then read as in Valve's current firmware (6B19C043), checked against Valve's own code in an ARM emulator. You can still turn single switches off afterwards. Stock IMU takes effect after the controller is switched off and on again; the rest works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="stockAll"> STOCK CONTROLLER MODE (all switches below)</label></div>
+          <p class="note cardnote" id="stockAllSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock IMU</h3>
+          <p class="note cardnote"><b>Stock IMU</b> runs the motion sensor as Valve's firmware does: gyro and accelerometer at 250 Hz, the controller's orientation at 240 Hz, 250 reports/s, Valve's exact unit conversions (v51.22+), without this firmware's gyro extras (1 kHz reads, filters, dead bands, gyro range, automatic calibration; the gyro mouse does not work). For adapters that pull the aim back or misbehave with the 1 kHz data. Takes effect after the controller is switched off and on again.</p>
+          <div class="tools"><label><input type="checkbox" id="imuStock"> Stock IMU (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="imuStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock trackpads</h3>
+          <p class="note cardnote">The trackpads as Valve's firmware runs them: a reading every 4 ms (250/s), the smoothing filter at a fixed 250/s, and Steam's own smoothing, click and noise settings. The Trackpads settings under Controller settings (smoothing, reading rate, click and noise) are ignored while this is on. For trackpads that feel different from the stock firmware in Steam Input (speed, sliding, trackball). Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="tpStock"> Stock trackpads (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="tpStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock sticks</h3>
+          <p class="note cardnote">The sticks as Valve's firmware: the raw sensor counts through Valve's calibration math (10 % cut at the ends, its own centre), the Puck shift Valve applies to the calibration while the controller sits on the Puck, and Steam's raw-stick setting. This firmware's stick dead zone handling and margins are not used. Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="stickStock"> Stock sticks (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="stickStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock triggers</h3>
+          <p class="note cardnote">The triggers as Valve's firmware: Valve's calibration math (5 % cut at both ends) and its click (Steam's trigger threshold, 5 % hysteresis), Steam's raw-trigger modes as Valve sends them. This firmware's trigger extras are not used: rest auto-zero, direction detection, filter, released dead zone, click point and trigger haptics settings under Controller settings. Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="trigStock"> Stock triggers (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="trigStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock stick touch</h3>
+          <p class="note cardnote">Valve's firmware also counts a stick as touched while it is pushed past about 37 % (12000), even when the touch sensor does not feel the thumb; this firmware goes by the touch sensor only. On: as Valve (also for the trackpad going quiet while the thumb is on the stick). Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="stouchStock"> Stock stick touch (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="stouchStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock trackpad click</h3>
+          <p class="note cardnote">Valve's firmware reports the trackpad click (pressing the pad) only while a finger is detected on it; this firmware also clicks without one (a nail, a glove). On: as Valve. Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="pclickStock"> Stock trackpad click (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="pclickStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock report rate (optional)</h3>
+          <p class="note cardnote">Reports at Valve's rate: 250 per second (Valve's firmware sends them with its 250 Hz motion sensor), instead of this firmware's up to 1000. Button presses still go out at once. Not part of STOCK CONTROLLER MODE: turn it on here if you want it. The Report rate setting under Controller settings is ignored while this is on. Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="rateStock"> Stock report rate (250/s, as Valve's firmware)</label></div>
+          <p class="note cardnote" id="rateStockSt"></p>
+        </div>
+        <div class="card wide"><h3>Stock grip sensors</h3>
+          <p class="note cardnote">The grip touch sensors as Valve's firmware: without this firmware's hands-off drift tracking (Grip drift tracking under Controller settings, Touch sensors, is ignored while this is on). Works at once (firmware v51.22+).</p>
+          <div class="tools"><label><input type="checkbox" id="gripStock"> Stock grip sensors (as Valve's firmware)</label></div>
+          <p class="note cardnote" id="gripStockSt"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="v_help" hidden>
     <div class="panel help">
       <h3>Key combinations / shortcuts</h3>
       <p><b>Steam + D-pad</b> ↑ → ↓ ← profile 1–4 · <b>Steam + Menu</b> remapper on/off · <b>Steam + View</b> gyro mouse on/off · <b>Steam + A</b> 360° calibration · <b>Steam + X</b> (3 s) gyro calibration · <b>Steam + Y</b> power off · <b>Steam</b> alone 7 s power off. While Steam is held these buttons never reach the game. At power-on (hold while pressing Steam): <b>RB + A</b> Puck mode · <b>B + RB</b> / <b>B + LB</b> Bluetooth on the right / left slot: let go at the first chime to connect, keep holding about 3 s (second chime) to pair the Steam pad (LED double-flashes blue) · <b>X + RB</b> / <b>X + LB</b> the same, keep holding about 3 s to pair that slot’s Xbox pad (LED double-flashes green; firmware v51.20+) · <b>Menu + View + LB + RB</b> (3 s) factory reset. Holding X + RB / LB at power-on never starts the gyro calibration: Steam + X counts only after X has been let go.</p>
       <h3>What it is</h3>
       <p>While this page is connected the controller keeps its gyro on, does not switch itself off and leaves lizard mode (desktop keyboard / mouse emulation) off, so the live highlights and the gyro work without Steam; everything goes back to normal about 10 s after the page is closed.</p>
-      <p>Profiles stored <b>in the controller</b> turn its inputs into keyboard keys, mouse buttons / movement / scroll and Steam pad buttons. It works without Steam and without installing anything, over the USB cable and the Puck. Needs sc26re firmware v51+ and desktop Chrome, Edge or Brave.</p>
+      <p>Profiles stored <b>in the controller</b> turn its inputs into keyboard keys, mouse buttons / movement / scroll and Steam pad buttons. It works without Steam and without installing anything, over the USB cable, the Puck and Bluetooth. Needs sc26re firmware v51+ and desktop Chrome, Edge or Brave.</p>
       <h3>Turning it on</h3>
       <p><b>Steam + Menu</b> on the controller (high beep = on, low = off) or the <b>Remapper</b> switch at the top. While it is on, every input that has a binding belongs to the remapper: Steam and the game only see what it is mapped to. Inputs without a binding work as usual.</p>
       <h3>Binding an input</h3>
@@ -283,6 +335,8 @@
       <p><b>Xbox pad over Bluetooth</b> (firmware v51.20+): with Pad output “Steam + Xbox 360” or “Xbox 360 only” the controller also shows up as a second Bluetooth device, <b>“Xbox Wireless Controller”</b>, next to the Steam pad of the same slot — the same as over the cable or the Puck, with the game’s rumble. Pair it once: with the Steam pad connected press <b>Pair Xbox pad</b> at the top, or turn the controller off, hold <b>X + RB</b> (or <b>X + LB</b>), press <b>Steam</b> and keep holding about 3 s, to the second chime. The LED double-flashes green for 60 s; in Windows: Settings → Bluetooth &amp; devices → Add device → Bluetooth → “Xbox Wireless Controller”. Pairing it sets Pad output to “Steam + Xbox 360” if it was “Steam Controller”, and removes that slot’s older Xbox pairing (remove the old entry in Windows too). From then on it connects together with the Steam pad, only while the Steam pad is connected. Because it carries the Xbox Wireless Controller’s IDs, Steam may treat it as a real Xbox controller; if a game sees the input twice, turn off Steam Input for Xbox controllers or use “Xbox 360 only”. The “Output” box on “Buttons &amp; profiles” shows whether it runs. Over Bluetooth the mouse moves relatively (no absolute position).</p>
       <h3>Gyro mouse over the Puck</h3>
       <p>The Puck carries one report at a time: a mouse report or the pad state. The mouse always goes first, at the <b>Mouse rate (Puck / Bluetooth)</b> you set (Advanced on the gyro page). From firmware v51.21 the pad state fills the gaps between mouse reports, at most 250 times a second, and never sooner than 1.5 ms after a mouse report, so the Puck never drops a mouse report for it. With the gyro mouse moving at Mouse rate 500 Steam Input gets about 200–250 pad reports a second (with v51.20 about 160, at times far fewer); with the gyro mouse still the pad gets the Puck to itself (about 800–950). A mouse tester shows how many mouse reports there were: the gyro mouse sends one only when the controller has moved by at least one count, so turn faster for a higher number.</p>
+      <h3>Charging stand that keeps the controller on</h3>
+      <p>Some USB hubs and charging strips answer like a PC, so an “off” controller put on a stand there starts and stays on all night. Set <b>On a charger while off</b> (Controller settings, Power and LED) to <b>1</b> (firmware v51.23+): a charger then only charges it, with the amber light, and it goes dark once full. Press Steam to switch it on. The price: with 1, plugging an “off” controller into a PC does not switch it on either, until you press Steam. A controller that is already on is not affected.</p>
       <h3>Factory reset</h3>
       <p>Turn the controller off, hold <b>Menu + View + LB + RB</b>, press <b>Steam</b> and keep holding about 3 s. It clears everything the custom firmware stores: profiles, settings, calibrations, the Puck pairing and every Bluetooth pairing (both slots, Steam and Xbox pads). Remove the controller’s entries in the computer’s Bluetooth settings afterwards and pair again.</p>
       <h3>Mode shifts</h3>
@@ -303,6 +357,7 @@
       <p><b>Soft pull</b> fires when the trigger passes the point you choose (1–100 %), <b>full pull</b> is the click at the end. Binding the soft pull takes the analog trigger away from Steam. <b>Xbox LT / RT (whole trigger, analog)</b> on the soft pull sends the whole trigger to the Xbox pad (every bit of travel, analog start / end applied, not only past the soft point); on any other input it is a full pull while held. Needs Pad output “Steam + Xbox” or “Xbox only” (USB cable, a Puck with the XInput option, or Bluetooth with the Xbox pad paired).</p>
       <h3>Haptics</h3>
       <p>Every binding has its own haptics (off / tick / click / strong) played on that side’s trackpad actuator when it fires — with turbo on every repeat (firmware v51 test 46+). With firmware v51.18 test 2+ a binding also chooses <b>when</b> (pressed, let go or both), <b>where</b> (as the input, left / right / both trackpads, the grips or everywhere) and a level of their own for the <b>long</b> and the <b>double / release press</b>. Every stick and trackpad mode, the triggers, the D-pad and the gyro tilt / region have <b>mode haptics</b> of their own in their settings (zones, steps, swipes, the edge, the flick, soft and full pull …), off unless set, and where they play. Gyro mouse haptics are on the gyro page.</p>
+      <p><b>Finger haptics</b> (firmware v51.23+): in every trackpad mode except “to Steam” the trackpad ticks as the finger moves across it, as in Steam Input — a tick every bit of travel (a finger resting still gives none), a stronger one when it reaches the edge of the pad (again once it came back in) and, in modes with a centre dead zone (D-pad, gates, joystick, Xbox stick, radial menu), one when it leaves the dead zone. Set it in the trackpad’s mode settings: medium (default), off, weak or strong, for the left and right trackpad of each profile. Steam layouts bring their trackpad haptic intensity along, and Export writes it back. In “to Steam” Steam plays its own trackpad haptics, on the trackpads (also while the controller turns or a trigger is held, v51.23+).</p>
       <h3>Touch sensors</h3>
       <p>Stick touch (capsense), grip touch (gripsense), trackpad touch and trackpad clicks are bindable like buttons.</p>
       <h3>Profiles</h3>
@@ -310,6 +365,11 @@
       <p><b>Steam Input layouts</b>: Steam Input community layouts straight from Steam: paste the link (in Steam, right-click the layout → copy the link, <code>steam://controllerconfig/…</code>) or its number; “Load from Steam” opens the import, “Save .vdf” saves the file. It needs SC26RE-1kHz Companion running on the computer, or the remapper opened from the app. “Import Steam Input” reads a Steam controller configuration (<code>.vdf</code> — Steam keeps yours in <code>Steam\steamapps\common\Steam Controller Configs\&lt;id&gt;\config\&lt;app&gt;\</code>). Each action set or action layer can go into one of the 4 profiles; mode shifts, long / double / start / release presses, toggle, turbo, delays, haptics, stick and trackpad modes, radial menus, mouse regions, triggers, LED and gyro settings come along. Layouts made for a game’s own Steam Input API use “game actions”: pick the key each one has in the game’s settings (keys the game itself names are filled in). Steam commands (screenshot, overlay, on-screen keyboard) are listed and skipped. “Export Steam Input” writes all 4 profiles as one <code>.vdf</code> for Steam (profiles used as layers become action layers); macros, mouse-move actions, gyro tilt and gyro mouse region have no Steam equivalent and are named when left out.</p>
       <h3>Gyro</h3>
       <p>Gyro settings, gyro as mouse (on/off: <b>Steam + View</b>) and gyro as a <b>joystick</b> (right or left stick, with dead zone, anti dead zone, full-deflection speed and response curve) are on the “Gyro &amp; gyro mouse” page, the same for every profile. The mouse also has a response curve and acceleration (off by default, so the real-world sensitivity stays 1:1).</p>
+      <p><b>Two sets of dead bands.</b> The <b>Dead bands</b> under Gyro calibration act only on the gyro in the pad report, the one Steam Input and games read; the full calibration sets them from the gyro's noise at rest. The <b>Mouse dead bands</b> (Advanced) act only on the firmware's gyro mouse and gyro joystick, and only you set them (off by default), so a calibration never changes your aim. Neither set affects the other. <b>Copy to mouse dead bands</b> and <b>Copy to gyro dead bands</b> copy the values and soft / hard from one set to the other; then press Apply or Save.</p>
+      <h3>Stock settings (as Valve's firmware)</h3>
+      <p>The <b>Stock settings</b> tab makes parts of the controller work exactly as in Valve's firmware (6AE90BC5 and the current 6B19C043, the same code for these parts), without this firmware's extras for them: <b>Stock sticks</b>, <b>Stock triggers</b>, <b>Stock trackpads</b>, <b>Stock grip sensors</b>, <b>Stock stick touch</b> (also touched while the stick is pushed past about 37 %), <b>Stock trackpad click</b> (only with a finger on the pad) and <b>Stock IMU</b>. <b>STOCK CONTROLLER MODE</b> turns all of them on or off at once; <b>Stock report rate</b> (250 reports/s) is separate and optional; single switches can still be changed afterwards. The math was checked against Valve's own code in an ARM emulator. The remapper, gyro mouse, Xbox mode and 1 kHz reports stay available. Stock IMU needs the controller switched off and on again; the others work at once. A factory reset turns them all off.</p>
+      <h3>Gyro mouse densify (SC26RE-1kHz Companion)</h3>
+      <p>While the Companion app runs (Windows, Linux), the gyro mouse movement goes to the app instead of a mouse report and the app moves the cursor in smaller steps at a steady rate (tray icon → <b>Gyro mouse densify</b>: Off, 1000, 2000 (recommended) or 4000 per second), predicting at most one step ahead; the total movement stays the same. It works for the gyro mouse of the remapper and the Steam + View one. When the app is closed the controller sends mouse reports again. It works over USB, the Puck and Bluetooth; the tray tooltip shows the reports and cursor steps per second. For a problem report, start the app with the environment variable <code>SC26RE_DENSIFY_DIAG=1</code>: it writes <code>sc26re-densify-diag.txt</code> to Downloads.</p>
     </div>
   </section>
 </div>
@@ -388,6 +448,12 @@ const OPTS=(()=>{
   h+='<optgroup label="Macros (this profile)">'+[0,1,2,3].map(m=>`<option value="${0xC8+m}">Run macro ${m+1}</option>`).join("")+'</optgroup>';
   return h;
 })();
+/* macro steps and accelerometer gestures hold their actions for a time: the firmware has no wheel notch,
+ * profile switch or macro start there (those fire on a press only), so they are not offered; one a profile
+ * already has is shown, marked */
+const NOT_HELD=a=>(a>=0x72&&a<=0x75)||(a>=0xC0&&a<0xC4)||(a>=0xC8&&a<0xCC);
+const OPTS_HELD=OPTS.replace(/<option value="(\d+)">[^<]*<\/option>/g,(m,v)=>NOT_HELD(+v)?"":m).replace(/<optgroup label="Macros \(this profile\)"><\/optgroup>/,"");
+const optsHeld=v=>OPTS_HELD+(v&&NOT_HELD(v)?`<option value="${v}">${SCA.name(v)} — does not work here: pick another</option>`:"");
 const AIDX={ls:0,rs:1,lp:2,rp:3}, ANAME={ls:"Left stick",rs:"Right stick",lp:"Left trackpad",rp:"Right trackpad"};
 const isPad=an=>an==="lp"||an==="rp";
 /* mode shift groups (same order as remap_shift_src in app/src/remap.c) */
@@ -432,6 +498,8 @@ const modeNameL=(an,L)=>((isPad(an)?MODES_PAD:MODES_STICK).find(([v])=>v===prof[
 const dpLayout=L=>(L?prof[cur][shOff(1)+1]:prof[cur][16])?"4-way":"8-way"+(prof[cur][dgOffL(0,L)]&1?", exclusive diagonals":"");
 const modeName=an=>modeNameL(an,0)+(shBtn(GRP_OF_AN[an])?` <em>⇧ ${shName(GRP_OF_AN[an])}:</em> ${modeNameL(an,1)}`:"");
 const HAPT=[[0,"off"],[1,"tick (light)"],[2,"click"],[3,"strong"]];
+/* v51.23: trackpad movement haptics (v10.pad_move, left / right): 0 default = medium */
+const PMOVE=DPAD_HAP+2, PMOVE_OPT=[[0,"medium (default)"],[1,"off"],[2,"weak"],[4,"strong"]];
 /* v10: binding haptics - when, where, the long / double press sets' levels */
 const HWHEN=[[0,"when it fires (pressed)"],[1,"when let go"],[2,"both"]];
 const HWHERE=[[0,"as the input (its side / its setting)"],[1,"left trackpad"],[2,"right trackpad"],[3,"both trackpads"],[4,"grips"],[5,"everywhere (grips, then trackpads)"]];
@@ -499,12 +567,19 @@ function buildTabs(){ try{ localStorage.setItem("sc26re_prof_names",JSON.stringi
   if(typeof ovLabels==="function"&&!$("#v_ovl").hidden) ovLabels();
   if(typeof gyScopeShow==='function'&&document.getElementById('gyScope')&&$("#gyScope").value==="p") setTimeout(gyScopeShow,0); if(typeof gyFsrWarn==='function') setTimeout(gyFsrWarn,0); $("#tabs").innerHTML=[0,1,2,3].map(i=>`<button class="tab${i===cur?" on":""}" data-p="${i}">Profile ${i+1}${nameOf(prof[i])?": "+nameOf(prof[i]):""}</button>`).join(""); document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>{ saveName(); cur=+b.dataset.p; render(); }); }
 function nameOf(b){ return new TextDecoder().decode(b.slice(2,16)).replace(/\0.*$/,""); }
-function saveName(){ const b=prof[cur]; b[0]=0xA7; b[1]=PROF_VER; const nm=new TextEncoder().encode($("#pname").value.slice(0,13)); b.fill(0,2,16); b.set(nm.slice(0,13),2); }
+/* a name in up to 13 bytes of UTF-8, cut at a whole character (Polish letters take 2 bytes: a cut one read back as “�”) */
+function nameBytes(t){ const e=new TextEncoder(); let out=new Uint8Array(0); for(const ch of String(t||"")){ const n=e.encode(ch); if(out.length+n.length>13) break; const o=new Uint8Array(out.length+n.length); o.set(out); o.set(n,out.length); out=o; } return out; }
+function saveName(){ const b=prof[cur]; b[0]=0xA7; b[1]=PROF_VER; b.fill(0,2,16); b.set(nameBytes($("#pname").value),2); }
 function grpTextO(b,o,g){ return [0,1,2,3].map(i=>ACTNAME(b[o+1+g*4+i])).filter(x=>x).join(" + "); }
 const grpText=(b,s,g)=>grpTextO(b,bOff(s),g);
 function bindTextO(o){
   const b=prof[cur], m=b[o], main=grpTextO(b,o,0);
   let t=main||'<span class="none">—</span>';
+  /* cycle: each press taps the next set, the other mode bits do nothing (the editor hides them) */
+  if(m&64){ const sets=[0,1,2].map(g=>grpTextO(b,o,g)).filter(Boolean);
+    t=(sets.length?sets.join(" → "):'<span class="none">—</span>')+" <em>(cycle)</em>";
+    if(b[o+13]>>2) t+=` <em>(with ${(SHBTN.find(([v])=>v===(b[o+13]>>2))||[0,"?"])[1]})</em>`;
+    return t; }
   if(m&1){ const h=grpTextO(b,o,1); if(h) t+=` <em>hold:</em> ${h}`; }
   if(m&2&&!(m&16)){ const d=grpTextO(b,o,2); if(d) t+=` <em>double:</em> ${d}`; }
   if(m&16){ const d=grpTextO(b,o,2); if(d) t+=` <em>release:</em> ${d}`; }
@@ -583,7 +658,7 @@ function picture(){
 function gyroSummary(){ const e=document.getElementById("g_gm_output"), a=document.getElementById("g_gm_act_button");
   if(!e||!e.options.length||e.selectedIndex<0) return "gyro, gyro mouse / joystick →";
   return e.options[e.selectedIndex].text+(a&&a.selectedIndex>=0?" · "+a.options[a.selectedIndex].text:"")+" →"; }
-function showView(v){ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on",x.dataset.v===v)); for(const k of ["map","gyro","ctl","cal","ovl","help"]) $("#v_"+k).hidden=k!==v; window.scrollTo(0,0); ovShown(v==="ovl"); }
+function showView(v){ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on",x.dataset.v===v)); for(const k of ["map","gyro","ctl","cal","ovl","stock","help"]) $("#v_"+k).hidden=k!==v; window.scrollTo(0,0); ovShown(v==="ovl"); }
 function render(){
   buildTabs(); updXbWarn();
   $("#pname").value=nameOf(prof[cur]); $("#block").checked=(prof[cur][17]&1)!==0;
@@ -641,11 +716,13 @@ function wireShift(g){
   if(!$("#shb")) return;
   $("#shb").value=String(shBtn(g));
   $("#shb").onchange=e=>{ const v=+e.target.value, b=prof[cur], o=shOff(g), was=b[o]; b[o]=v;
-    if(v&&!was){ b[o+1]=b[16]; if(g===1) b[DPAD_HAP+1]=b[DPAD_HAP]; if(g>=1&&g<=5) b.copyWithin(dgOffL(g===1?0:g-1,1),dgOffL(g===1?0:g-1,0),dgOffL(g===1?0:g-1,0)+4); if(g>=2&&g<=5){ const an=["ls","rs","lp","rp"][g-2], x=SCLICK_SRC[g-2]; b.copyWithin(o+2,aOffL(an,0),aOffL(an,0)+18);
+    if(v&&!was){ b[o+1]=b[16]; if(g===1) b[DPAD_HAP+1]=b[DPAD_HAP]; if(g>=1&&g<=5) b.copyWithin(dgOffL(g===1?0:g-1,1),dgOffL(g===1?0:g-1,0),dgOffL(g===1?0:g-1,0)+4); if(g>=2&&g<=5){ const an=["ls","rs","lp","rp"][g-2], x=SCLICK_SRC[g-2]; b.copyWithin(o+2,aOffL(an,0),aOffL(an,0)+18); b.copyWithin(anxOffL(an,1),anxOffL(an,0),anxOffL(an,0)+12); /* and its extras (scale, edge spin, slices, region, flick haptics) */
       b.copyWithin(bOffL(x,1),bOffL(x,0),bOffL(x,0)+14); b.copyWithin(btOffL(x,1),btOffL(x,0),btOffL(x,0)+6); } layer=1; }
     if(!v) layer=0; setDirty(); render(); };
 }
-function gridSvg(j){ const g=k=>S16(22+j*8+k*2)/10000, L=g(0),R=g(1),T=g(2),B=g(3), X=v=>50+v*50, Y=v=>50-v*50;
+/* the grid lines, 0.01 %: 0 = the firmware's default (thirds) */
+const GRID_DEF=[-3333,3333,3333,-3333], gridLine=(j,k)=>S16(22+j*8+k*2)||GRID_DEF[k];
+function gridSvg(j){ const g=k=>gridLine(j,k)/10000, L=g(0),R=g(1),T=g(2),B=g(3), X=v=>50+v*50, Y=v=>50-v*50;
   const cx=[(X(-1)+X(L))/2,(X(L)+X(R))/2,(X(R)+X(1))/2], cy=[(Y(1)+Y(T))/2,(Y(T)+Y(B))/2,(Y(B)+Y(-1))/2];
   return `<svg viewBox="-2 -2 104 104" width="150" height="150" class="gridsvg"><rect x="0" y="0" width="100" height="100" rx="10" fill="none" stroke="#9aa5ba" stroke-width="1.5"/>
     <line x1="${X(L)}" y1="0" x2="${X(L)}" y2="100" stroke="#e05a5a" stroke-width="1.5"/><line x1="${X(R)}" y1="0" x2="${X(R)}" y2="100" stroke="#e05a5a" stroke-width="1.5"/>
@@ -752,7 +829,7 @@ function editor(){
     $("#dlgClear").style.display="none";
     const mm=+(window.macroSel||0), mo=k=>128+mm*32+k*2;
     let steps=""; for(let k=0;k<16;k++){ const a=b[mo(k)], t=b[mo(k)+1]; if(k>0&&!b[mo(k-1)]&&!b[mo(k-1)+1]) break;
-      steps+=`<div class="grp"><span>${k+1}</span><select data-ma="${k}">${OPTS}</select><input type="number" class="num" data-mt="${k}" min="0" max="2550" step="10" value="${t*10}" style="width:80px"> <span class="note">ms</span></div>`; }
+      steps+=`<div class="grp"><span>${k+1}</span><select data-ma="${k}">${optsHeld(a)}</select><input type="number" class="num" data-mt="${k}" min="0" max="2550" step="10" value="${t*10}" style="width:80px"> <span class="note">ms</span></div>`; }
     ed.innerHTML=`<h4>Profile ${cur+1} settings</h4>
       ${slider("phold",U16(118)||250,100,1000,10,"Long press time","ms","how long to hold for “long press”")}
       ${slider("pdbl",U16(120)||250,100,600,10,"Double press window","ms","time for the second press")}
@@ -773,8 +850,8 @@ function editor(){
     ed.querySelectorAll("[data-ma]").forEach(x=>{ const k=+x.dataset.ma; x.value=String(b[mo(k)]); if(x.value==="") x.value="0"; x.onchange=()=>{ b[mo(k)]=+x.value; if(!b[mo(k)+1]) b[mo(k)+1]=5; setDirty(); render(); }; });
     ed.querySelectorAll("[data-mt]").forEach(x=>{ const k=+x.dataset.mt; x.onchange=()=>{ b[mo(k)+1]=Math.max(0,Math.min(255,Math.round(+x.value/10))); setDirty(); render(); }; });
     $("#mclear").onclick=()=>{ b.fill(0,mo(0),mo(0)+32); setDirty(); render(); };
-    ed.querySelectorAll("[data-pcopy]").forEach(x=>x.onclick=()=>{ const t=+x.dataset.pcopy; if(!confirm(`Overwrite profile ${t+1} with profile ${cur+1}?`)) return; prof[t]=b.slice(); setDirty(true,t); buildTabs(); });
-    ed.querySelectorAll("[data-pre]").forEach(x=>x.onclick=()=>{ if(!confirm("Replace this profile with the preset?")) return; const nb=emptyProfile(); PRESETS[+x.dataset.pre][1](nb); const nm=nameOf(b); prof[cur]=nb; if(nm){ const e=new TextEncoder().encode(nm).slice(0,14); prof[cur].fill(0,2,16); prof[cur].set(e,2); } setDirty(); render(); });
+    ed.querySelectorAll("[data-pcopy]").forEach(x=>x.onclick=()=>{ const t=+x.dataset.pcopy; if(!confirm(`Overwrite profile ${t+1} with profile ${cur+1}?`)) return; prof[t]=b.slice(); crv[t].set(crv[cur]); acc[t].set(acc[cur]); /* its stick curves and accelerometer too (they are kept beside the profile) */ setDirty(true,t); buildTabs(); });
+    ed.querySelectorAll("[data-pre]").forEach(x=>x.onclick=()=>{ if(!confirm("Replace this profile with the preset?")) return; const nb=emptyProfile(); PRESETS[+x.dataset.pre][1](nb); const nm=nameOf(b); prof[cur]=nb; profExtrasClear(cur); if(nm){ prof[cur].fill(0,2,16); prof[cur].set(nameBytes(nm),2); } setDirty(); render(); });
     return;
   }
   if(sel==="dp"){
@@ -831,7 +908,7 @@ function editor(){
       h+=`<p class="note wrap">Like Steam’s “Mouse joystick”: moving the finger deflects the stick in that direction as far as the finger is fast, so a stick-only game turns its camera like a mouse would. A finger at rest = stick centred.</p>`;
     }
     if(pad&&m===9){
-      const G=k=>S16(22+j*8+k*2)/100;
+      const G=k=>gridLine(j,k)/100;
       h+=`<div class="gridwrap">${gridSvg(j)}<div>${slider("gl",G(0),-99,99,0.5,"Left line","%","zones 1·4·7 end here")}${slider("gr",G(1),-99,99,0.5,"Right line","%","zones 3·6·9 start here")}${slider("gt",G(2),-99,99,0.5,"Top line","%","zones 1·2·3 above")}${slider("gb",G(3),-99,99,0.5,"Bottom line","%","zones 7·8·9 below")}</div></div>
         <p class="note">Move the red lines to make each zone bigger or smaller; every zone has its own binding below. Same layout for the normal and shifted mode.</p>`;
     }
@@ -846,7 +923,8 @@ function editor(){
       h+=`<div class="row2"><label></label><label class="note"><input type="checkbox" id="srep"${b[o+1]&8?" checked":""}> a long swipe fires again (every swipe length)</label></div>`;
     }
     if(m===1||m===2||m===5||(m===4&&pad)||(m===3&&!pad)||(m===4&&!pad))
-      h+=pct("dzi",P(2),0,90,pad?"Dead zone (centre)":"Dead zone",m===1||m===2?"how far before a direction fires":pad?"finger inside it = nothing":"");
+      /* a stick as a D-pad: the firmware counts at least 5 % (below that the stick's own noise) */
+      h+=pct("dzi",!pad&&(m===1||m===2)?Math.max(5,P(2)):P(2),!pad&&(m===1||m===2)?5:0,90,pad?"Dead zone (centre)":"Dead zone",m===1||m===2?"how far before a direction fires":pad?"finger inside it = nothing":"");
     if(m===2) h+=diagHtml(AIDX[an]+1,useShift(g)?1:0);
     if(m===3) h+=slider("asp",sp,pad?50:50,pad?20000:10000,10,"Sensitivity",pad?"counts / swipe":"counts / s",pad?"mouse counts for a swipe across the whole pad":"mouse counts per second at full tilt");
     if(m===3&&!pad&&!ccust) h+=slider("crv",cv||2,0.01,4,0.01,"Response curve","×","2.0 default · 1.0 linear");
@@ -855,10 +933,11 @@ function editor(){
     if(m===4&&!pad) h+=slider("asp",sp/100,0.1,50,0.1,"Speed","notches / s","at full tilt");
     if(m===4&&pad) h+=slider("asp",sp,5,180,1,"Step","°","degrees of circle per scroll step");
     if(!(pad&&m===0)) h+=mhapHtml("ahap",b[o+8],"Haptics",MHAP_NOTE(pad,m)+([1,2,5,9,10].includes(m)&&pad?" — so you know where you are without looking":""),MHAP_PAD);
+    if(pad&&m!==0) h+=`<div class="row2"><label>Finger haptics</label><select id="pmove">${PMOVE_OPT.map(([x,n])=>`<option value="${x}">${n}</option>`).join("")}</select><small>as in Steam Input: ticks as the finger moves, a stronger one at the edge of the pad${[1,2,5,6,10,12].includes(m)?" and one when it leaves the centre dead zone":""} — this trackpad, every mode of this profile</small></div>`;
     if(m===7&&b[o+8]&3) h+=slider("aflk",(prof[cur][anxOff(an)+7]>>3)*5||30,5,155,5,"Haptics every","°","of turning the flick stick");
     if(pad&&m===10){
       h+=slider("asp",Math.max(2,Math.min(10,sp||8)),2,10,1,"Slices","","1 = top, then clockwise");
-      h+=pct("dzi",P(2)||20,5,80,"Centre (cancel)","lift inside it = nothing");
+      h+=pct("dzi",Math.max(20,P(2)),20,80,"Centre (cancel)","lift inside it = nothing"); /* the firmware takes at least 20 % */
       h+=`<p class="note wrap">Touch and slide to a slice (zone haptics tick at each slice), lift to choose it — or with “Works while: clicked” choose it with the click. Shown on screen by the Overlay tab; also found by feel.</p>`;
     }
     if(pad&&m===3){
@@ -869,11 +948,11 @@ function editor(){
     const xo=anxOff(an), XU=k=>U16(xo+k);
     if(!pad&&m===10){
       h+=slider("xsl",prof[cur][xo+6]||8,2,8,1,"Slices","","1 = up, then clockwise; 4 = up / right / down / left, 8 adds the diagonals");
-      h+=pct("dzi",P(2)||30,10,90,"Centre (cancel)","inside it nothing is chosen");
+      h+=pct("dzi",Math.max(5,P(2)),5,90,"Centre (cancel)","inside it nothing is chosen"); /* 0: the firmware's 5 % */
       h+=`<div class="row2"><label>Chooses</label><select id="xact"><option value="0">when the stick comes back to the centre</option><option value="1">on the stick click</option></select></div>`;
       h+=`<p class="note wrap">Point the stick at a slice and let it go back to the centre (or click) to choose it. Shown on screen by the Overlay tab; also found by feel.</p>`;
     }
-    if(!pad&&m===11){ h+=pct("dzi",P(2)||30,5,95,"Pushed past","how far before it counts as pressed"); h+=`<p class="note wrap">The whole stick is one button: bind “Whole stick” below — long / double / turbo and the rest work as on any button.</p>`; }
+    if(!pad&&m===11){ h+=pct("dzi",Math.max(5,P(2)),5,95,"Pushed past","how far before it counts as pressed"); h+=`<p class="note wrap">The whole stick is one button: bind “Whole stick” below — long / double / turbo and the rest work as on any button.</p>`; }
     if(m===13){
       const any=prof[cur][xo+8]|prof[cur][xo+9]|prof[cur][xo+10]|prof[cur][xo+11], R=(k,d)=>any?prof[cur][xo+8+k]:d;
       h+=slider("rgx",R(0,50),0,100,1,"Area centre X","% of the screen","")+slider("rgy",R(1,50),0,100,1,"Area centre Y","% of the screen","0 = top")+
@@ -934,13 +1013,18 @@ function editor(){
     ed.querySelectorAll(".cpre").forEach(x=>x.onclick=()=>{ setU16(o+10,Math.round(+x.dataset.v*100)); setDirty(); render(); });
     if($("#crvmode")){ $("#crvmode").value=ccust?"1":"0"; $("#crvmode").onchange=e=>{ crvSetOn(cur,cside,e.target.value==="1"); setDirty(); render(); }; crvWire("crvS",cur,cside,()=>setDirty()); }
     if($("#asp")) wireSl("asp",v=>setU16(o+6,Math.round(m===4&&!pad?v*100:v)));
-    ["gl","gr","gt","gb"].forEach((id,k)=>wireSl(id,v=>{ setS16(22+j*8+k*2,Math.round(v*100)||1); const sv=$(".gridsvg"); if(sv) sv.outerHTML=gridSvg(j); }));
+    ["gl","gr","gt","gb"].forEach((id,k)=>wireSl(id,v=>{ let x=Math.round(v*100)||1;
+      /* the lines may not cross: left stays 2 % left of right, bottom 2 % below top (else a column or row has no zone) */
+      const o2=gridLine(j,k^1); if(k===0||k===3) x=Math.min(x,o2-200); else x=Math.max(x,o2+200); x=Math.max(-9900,Math.min(9900,x))||1;
+      setS16(22+j*8+k*2,x); if(x!==Math.round(v*100)){ const el=document.getElementById(id); if(el) el.value=x/100; const n=document.getElementById(id+"_n"); if(n) n.value=x/100; }
+      const sv=$(".gridsvg"); if(sv) sv.outerHTML=gridSvg(j); }));
     if($("#aoth")){ $("#aoth").value=String(b[o+1]&4); $("#aoth").onchange=e=>{ b[o+1]=(b[o+1]&~4)|+e.target.value; setDirty(); }; }
     if($("#mjx")) $("#mjx").onchange=e=>{ b[o+1]=(b[o+1]&~8)|(e.target.checked?8:0); setDirty(); };
     if($("#srep")) $("#srep").onchange=e=>{ b[o+1]=(b[o+1]&~8)|(e.target.checked?8:0); setDirty(); };
     if($("#rinv")) $("#rinv").onchange=e=>{ b[o+1]=(b[o+1]&~2)|(e.target.checked?2:0); setDirty(); render(); };
     if($("#rfirst")) $("#rfirst").onchange=e=>{ b[o+1]=(b[o+1]&~8)|(e.target.checked?8:0); setDirty(); };
     mhapWire("ahap",()=>b[o+8],v=>{ b[o+8]=v; });
+    { const e=$("#pmove"), i=PMOVE+(an==="rp"?1:0); if(e){ e.value=String(b[i]===3?0:b[i]&7); if(e.selectedIndex<0) e.value="0"; e.onchange=()=>{ b[i]=+e.value; setDirty(); }; } }
     wireSl("aflk",v=>{ const xo=anxOff(an); b[xo+7]=(b[xo+7]&7)|(Math.round(v/5)<<3); });
     if(m===2) diagWire(AIDX[an]+1,useShift(g)?1:0);
     wireShift(g); ed.querySelectorAll("[data-sub]").forEach(e=>e.onclick=()=>openSel(e.dataset.sub));
@@ -980,7 +1064,7 @@ function editor(){
     ${m&1?`<div class="row2"><label></label><label class="note"><input type="checkbox" id="bint"${b[bt0+5]&1?" checked":""}> another input cancels — pressing another input while holding cancels the long press (and the short one)</label></div>`:""}
     </details>
     ${s===16?`<p class="note wrap">While the remapper is on, Steam does not see this button. Bind it to <b>Pad Steam</b> to give it back to Steam. Steam + D-pad (profiles), the other Steam combinations and holding it alone for 7 s to power off work as always.</p>`:""}
-    <div class="row2"><label>Chord</label><select id="bchord">${SHBTN.map(([v,n])=>`<option value="${v}">${v?"only while "+n+" is held":"— none (always) —"}</option>`).join("")}</select><small>chorded press: fires only together with that button</small></div>
+    <div class="row2"><label>Chord</label><select id="bchord">${SHBTN.filter(([v])=>v<=30||v===b[bo+13]>>2).map(([v,n])=>`<option value="${v}">${v>30?n.replace(/ \(.*/,"")+" — does not work as a chord: pick a button":v?"only while "+n+" is held":"— none (always) —"}</option>`).join("")}</select><small>chorded press: fires only together with that button</small></div>
     <div class="row2"><label>Haptics</label><select id="bhap">${HAPT.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>when it fires (turbo: every repeat)</small></div>
     ${b[bo+13]&3||b[HAPX+hx]?`<div class="row2"><label>Haptics when</label><select id="bhwhen">${HWHEN.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>${tapSrc?"a tap: “let go” plays when its tap ends":"let go: when you release the input (turbo: once, not every repeat)"}</small></div>
     <div class="row2"><label>Haptics where</label><select id="bhwhere">${HWHERE.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select><small>grips: the grip on the input’s side (both for the gyro)</small></div>`:""}
@@ -1033,10 +1117,10 @@ $("#dlgDone").onclick=()=>$("#dlg").close();
     return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom; };
   d.addEventListener("pointerdown",e=>{ downOut=outside(e); });
   d.addEventListener("click",e=>{ if(downOut&&outside(e)&&d.open) d.close(); downOut=false; }); }
-$("#dlgClear").onclick=()=>{ if(typeof sel==="number"){ prof[cur].fill(0,bOff(sel),bOff(sel)+14); prof[cur][HAPX+hapxOfOff(bOff(sel))]=0; setDirty(); render(); } };
+$("#dlgClear").onclick=()=>{ if(typeof sel==="number"){ prof[cur].fill(0,bOff(sel),bOff(sel)+14); prof[cur].fill(0,btOff(sel),btOff(sel)+6); /* its timing and haptics when / where too */ prof[cur][HAPX+hapxOfOff(bOff(sel))]=0; setDirty(); render(); } };
 $("#dlg").addEventListener("close",()=>{ layer=0; });
 $("#dlg").addEventListener("close",()=>{ sel=null; render(); });
-$("#pname").oninput=()=>{ saveName(); setDirty(); buildTabs(); };
+$("#pname").oninput=()=>{ saveName(); const n=nameOf(prof[cur]); if(n!==$("#pname").value) $("#pname").value=n; /* what fits in 13 bytes */ setDirty(); buildTabs(); };
 function ledStore(){ const b=prof[cur]; if(!$("#pledOn").checked){ b.fill(0,40,43); return; } const h=$("#pled").value; let r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),bl=parseInt(h.slice(5,7),16); if(!(r|g|bl)) r=1; b[40]=r; b[41]=g; b[42]=bl; }
 $("#pledOn").onchange=()=>{ ledStore(); setDirty(); }; $("#pled").oninput=()=>{ $("#pledOn").checked=true; ledStore(); setDirty(); };
 $("#profset").onclick=()=>openSel("prof");
@@ -1083,11 +1167,14 @@ async function cfgGet(n){ const b=await read("sc26re/"+n); const v=b.length>=2?s
  * dropped. So: stage, read back until the value is there (a few tries), save, then read again, which
  * waits out the flash write before the next request goes. The firmware may adjust a value (range, report
  * rate steps, "auto" = -32768): what it reads back after the tries is what it keeps. A setting the
- * controller already has (as read, and not just applied) is not written again by a page of settings
- * (skipKnown): one Save writes only what changed, instead of dozens of flash writes. Single switches
+ * controller already has is not staged again by a page of settings (skipKnown), but Save still stores it:
+ * the page cannot know whether that value was saved or only applied (in an earlier connection, by another
+ * page), and the firmware skips a flash write that would store the same value. Single switches
  * (remapper on, active profile…) always write: the controller may have changed them itself. */
 async function cfgPut(n,v,save,skipKnown){ const path="sc26re/"+n;
-  if(skipKnown&&cfgKnown[n]===v&&(!save||!cfgUnsaved.has(n))) return;
+  /* Save always stores: the value on the controller may be one applied (not saved) in an earlier
+   * connection or by another page, which this page cannot know; only Apply skips an unchanged value */
+  if(skipKnown&&cfgKnown[n]===v){ if(save){ await send(path,0xEF); await cfgGet(n); cfgUnsaved.delete(n); } return; }
   for(let a=0;a<4;a++){ await send(path,0xEE,[v&255,(v>>8)&255]); const got=await cfgGet(n); if(v===-32768||got===v||got===null) break; }
   if(save){ await send(path,0xEF); await cfgGet(n); cfgUnsaved.delete(n); } else cfgUnsaved.add(n); }
 async function cfgSet(n,v){ await cfgPut(n,v,true); }
@@ -1102,7 +1189,7 @@ $("#connect").onclick=async()=>{
       if(!devs.includes(d)){ devs.push(d); d.addEventListener("inputreport",onReport); } }
     $("#status").textContent=devs.length?"connected — waiting for the controller…":"no device selected";
     for(let i=0;i<40&&devs.length>1&&!ctlDev;i++) await new Promise(r=>setTimeout(r,50));
-    await refreshState(); await readAll(); await gyRead(); await lvRead(); await calRead(); await imuStockRead();
+    await refreshState(); await readAll(true); await gyRead(); await lvRead(); await calRead(); await imuStockRead(); await stockSwRead();
   }catch(e){ $("#status").innerHTML=`<span class="err">${e.message}</span>`; }
 };
 navigator.hid&&navigator.hid.addEventListener("disconnect",e=>{ devs=devs.filter(d=>d!==e.device); if(ctlDev===e.device) ctlDev=null; $("#status").textContent=devs.length?"":"disconnected"; $("#status").className="chip"; btXbox=null; updXbPair(); });
@@ -1161,7 +1248,9 @@ async function refreshState(){
 /* the profile sends to the Xbox pad, which needs Pad output Steam + Xbox / Xbox only and a link that has one (cable, Puck with XInput, Bluetooth Xbox pad) */
 let padOutNow=null, padOutBoot=null, linkNow=null; let puckXi=null;
 function usesXbox(b){
-  for(let s=0;s<66+46+4;s++){ const o=(s<66?488+s*14:s<112?1412+(s-66)*14:SCLICK+(s-112)*14)+1; for(let k=0;k<12;k++){ const a=b[o+k]; if((a>=0xA0&&a<0xBE)||a===0xDA||a===0xDB) return true; } }
+  /* every binding: normal, shifted, shifted clicks, gyro tilt / stick diagonals, D-pad diagonals and the shifted diagonals */
+  const BO=[...Array(66).keys()].map(s=>488+s*14).concat([...Array(46).keys()].map(s=>1412+s*14),[...Array(4).keys()].map(s=>SCLICK+s*14),[...Array(12).keys()].map(s=>XBIND+s*14),[...Array(4).keys()].map(s=>DPDIAG+s*14),[...Array(12).keys()].map(s=>SDIAG+s*14));
+  for(const bo of BO){ const o=bo+1; for(let k=0;k<12;k++){ const a=b[o+k]; if((a>=0xA0&&a<0xBE)||a===0xDA||a===0xDB) return true; } }
   for(let i=0;i<4;i++) if(b[256+i*18]===12||(i>=2&&b[256+i*18]===14&&b[256+i*18+1]&8)) return true;
   for(let g=0;g<8;g++) if(b[328+g*20+2]===12||(b[328+g*20+2]===14&&b[328+g*20+3]&8)) return true;
   return false;
@@ -1279,7 +1368,7 @@ function accHtml(p){ if(!fwAcc) return "";
   const gs=v.getUint16(10,true)||100;
   h+=`<div class="row2"><label>Gestures</label><span class="note">a quick jolt of the controller taps its actions (${ACC_GEST_MS} ms)</span><small>a jab and its stop count once; 4 jolts back and forth within 0.8 s are a shake</small></div>
     <div class="row2"><label>Sensitivity</label><input type="number" id="acgs" class="num" min="10" max="1000" step="1" value="${gs}" style="width:90px"> <span class="note">%</span><small id="acgsN">fires at a jolt of ${(ACC_GEST_G*100/gs).toFixed(2)} g (100 % = ${ACC_GEST_G} g)</small></div>
-    ${ACC_GESTS.map((n,k)=>`<div class="grp"><span>${n}</span><select data-ga="${k}:0">${OPTS}</select><select data-ga="${k}:1">${OPTS}</select></div>`).join("")}`;
+    ${ACC_GESTS.map((n,k)=>`<div class="grp"><span>${n}</span><select data-ga="${k}:0">${optsHeld(acc[p][12+2*k])}</select><select data-ga="${k}:1">${optsHeld(acc[p][13+2*k])}</select></div>`).join("")}`;
   h+=`<div class="row2"><label>With the gyro</label><select id="acgy"><option value="0">always works</option><option value="128">off while the gyro aims</option><option value="192">off while the gyro aims, works with “always”</option></select><small>gestures and tilt, with the gyro mouse / joystick on. “Aims”: its activation held (e.g. the stick touched); with activation “always” it aims all the time it is on — the last choice keeps the accelerometer working then. The gyro mouse off or not set: always works</small></div>
     <p class="note wrap">The centre is how you hold the controller when the profile becomes active (switch profiles or turn the remapper off and on to centre it again). It does not drift: it comes from gravity. While something here is on, the motion sensor stays on.</p>`;
   return h; }
@@ -1310,8 +1399,16 @@ async function readProfile(p){ const b=new Uint8Array(PROF_SIZE);
     const d=await read(`sc26re/rmp/${p}/${o.toString(16)}`); b.set(d.slice(0,Math.min(CH,PROF_SIZE-o)),o); }
   return b[1]===6?upgradeProfile(b.slice(0,V6_SIZE)):b[1]===7?upgradeProfile(b.slice(0,V7_SIZE)):b[1]===8?upgradeProfile(b.slice(0,V8_SIZE)):b[1]===9?upgradeProfile(b.slice(0,V9_SIZE)):b; }
 let bulk=0; /* reading / saving profiles: the live polls wait (they share the link with it) */
-async function readAll(){
-  bulk++;
+/* one profile upload or read at a time: two at once (Save clicked again, Reload during a save) sent their
+ * pieces into the same staging copy on the controller, mixed */
+const profIdle=async()=>{ while(bulk) await new Promise(r=>setTimeout(r,100)); };
+async function readAll(ask){
+  if(ask&&dirtyP.size&&!confirm(`Load the profiles from the controller? Your unsaved changes (profile ${[...dirtyP].sort().map(k=>k+1).join(", ")}) are lost.`)){
+    /* kept: still learn whether this firmware takes curves and accelerometer settings, so Save writes them too */
+    if(fwCrv===null) try{ fwCrv=!!await crvRead(0); }catch(e){ fwCrv=false; }
+    if(fwAcc===null) try{ fwAcc=!!await accRead(0); }catch(e){ fwAcc=false; }
+    render(); return; }
+  await profIdle(); bulk++;
   try{ $("#pstatus").textContent="reading…";
     for(let p=0;p<4;p++){ const b=await readProfile(p); prof[p]=b[0]===0xA7&&b[1]===PROF_VER?b:emptyProfile(); }
     await crvReadAll(); if(typeof gyCrvRender==="function") gyCrvRender(); await accReadAll();
@@ -1320,7 +1417,7 @@ async function readAll(){
   }catch(e){ $("#pstatus").innerHTML=`<span class="err">${e.message}</span>`; }
   finally{ bulk--; }
 }
-$("#read").onclick=readAll;
+$("#read").onclick=()=>readAll(true);
 let fwV7=null; /* the profile layout the firmware takes: 9 (sc26re v51.18+), 8 (v51 test 52 .. v51.17), 0 older */
 async function checkV7(){ if(fwV7!==null) return fwV7;
   const has=async o=>{ try{ const d=await read(`sc26re/rmp/${cur}/${o.toString(16)}`); return !!d&&d.length>0; }catch(e){ return false; } };
@@ -1350,7 +1447,7 @@ async function saveSlot(p){ const b=prof[p], fv=await checkV7();
   if(fwAcc&&!await accWrite(p)) return false;
   return same(back); }
 $("#write").onclick=async()=>{
-  bulk++;
+  await profIdle(); bulk++;
   try{ collect(); $("#pstatus").textContent="saving…"; saveNote="";
     const todo=[...new Set([cur,...dirtyP])].sort(), bad=[];
     for(const k of todo){ if(todo.length>1) $("#pstatus").textContent=`saving profile ${k+1}…`; if(await saveSlot(k)) setDirty(false,k); else bad.push(k+1); }
@@ -1420,6 +1517,9 @@ function ovLabels(){
     try{ localStorage.setItem("sc26re_menu_labels",JSON.stringify(l)); }catch(err){}
     document.querySelectorAll(`#ovLabels .ovl[data-k="${e.dataset.k}"]`).forEach(x=>{ if(x!==e) x.value=e.value; }); });
 }
+/* a profile replaced as a whole (cleared, a preset, a Steam Input import): its stick curves (with their on switch)
+ * and its accelerometer settings, kept beside the profile, go back to off too, or the old ones stay in force */
+function profExtrasClear(k){ crv[k].fill(0); acc[k].fill(0); }
 /* ---- Steam Input (.vdf) import / export: web/vdf.js ---- */
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let vImp=null, vName="";
@@ -1480,9 +1580,9 @@ function screenPx(){ const r=window.devicePixelRatio||1; return [Math.max(320,Ma
 function regionScreen(b){ const uses=[0,1,2,3].some(i=>b[256+18*i]===13)||[...Array(8).keys()].some(g=>b[328+20*g+2]===13)||b[GYX]===2;
   if(uses&&!(b[SCREEN]|b[SCREEN+1]|b[SCREEN+2]|b[SCREEN+3])){ const [w,h]=screenPx(), dv=new DataView(b.buffer,b.byteOffset); if(w!==1920) dv.setUint16(SCREEN,w,true); if(h!==1080) dv.setUint16(SCREEN+2,h,true); } }
 async function vApply(save){ const pv=vPreview(); if(!pv) return; $("#vdlg").close(); collect();
-  const done=[]; pv.r.profiles.forEach((b,k)=>{ if(b){ regionScreen(b); prof[k]=b; done.push(k); setDirty(true,k); } }); render();
+  const done=[]; pv.r.profiles.forEach((b,k)=>{ if(b){ regionScreen(b); prof[k]=b; profExtrasClear(k); done.push(k); setDirty(true,k); } }); render();
   if(!save){ $("#pstatus").innerHTML=`<span class="ok">imported into profile ${done.map(k=>k+1).join(", ")} — Save to controller writes them all</span>`; return; }
-  bulk++; try{ let bad=[]; for(const k of done){ $("#pstatus").textContent=`saving profile ${k+1}…`; if(await saveSlot(k)) setDirty(false,k); else bad.push(k+1); }
+  await profIdle(); bulk++; try{ let bad=[]; for(const k of done){ $("#pstatus").textContent=`saving profile ${k+1}…`; if(await saveSlot(k)) setDirty(false,k); else bad.push(k+1); }
     buildTabs();
     $("#pstatus").innerHTML=bad.length?`<span class="err">profile ${bad.join(", ")}: read back differs — save again</span>`:`<span class="ok">imported and saved: profile ${done.map(k=>k+1).join(", ")}</span>`;
   }catch(e){ $("#pstatus").innerHTML=`<span class="err">${esc(e.message)} (imported profiles are in the editor)</span>`; } finally{ bulk--; } }
@@ -1490,7 +1590,7 @@ $("#vload").onclick=()=>vApply(false); $("#vsave").onclick=()=>vApply(true); $("
 $("#vexport").onclick=()=>{ collect(); saveName(); const r=SteamVDF.exportVDF(prof.map(b=>b&&b[0]===0xA7?b:null),{title:"sc26re: "+prof.map(nameOf).filter(x=>x).join(" / ")});
   const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([r.text],{type:"text/plain"})); a.download="sc26re_controller_config.vdf"; a.click();
   $("#pstatus").innerHTML=`<span class="ok">exported 4 profiles as a Steam Input configuration</span>`+(r.dropped.length?` <span class="warn">— no Steam equivalent, left out: ${esc(r.dropped.join(", "))}</span>`:""); };
-$("#clear").onclick=()=>{ if(confirm(`Clear profile ${cur+1}? (Save to controller afterwards.)`)){ prof[cur]=emptyProfile(); sel=null; setDirty(); render(); } };
+$("#clear").onclick=()=>{ if(confirm(`Clear profile ${cur+1}? (Save to controller afterwards.)`)){ prof[cur]=emptyProfile(); profExtrasClear(cur); sel=null; setDirty(); render(); } };
 $("#export").onclick=()=>{ collect(); const j=JSON.stringify({sc2remap:1,name:nameOf(prof[cur]),data:Array.from(prof[cur]),...(crv[cur].some(v=>v)?{curves:Array.from(crv[cur])}:{}),...(acc[cur].some(v=>v)?{accel:Array.from(acc[cur])}:{})}); const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([j],{type:"application/json"})); a.download=`sc2-remap-${(nameOf(prof[cur])||"profile"+(cur+1)).replace(/\W+/g,"_")}.json`; a.click(); };
 $("#import").onchange=async e=>{ const f=e.target.files[0]; if(!f) return; try{ const j=JSON.parse(await f.text()); if(!j.data||(j.data.length!==PROF_SIZE&&j.data.length!==V9_SIZE&&j.data.length!==V8_SIZE&&j.data.length!==V7_SIZE&&j.data.length!==V6_SIZE)) throw new Error("not a profile file for this version"); prof[cur]=upgradeProfile(new Uint8Array(j.data)); crv[cur].fill(0); if(Array.isArray(j.curves)&&j.curves.length===CRV_SIZE) crv[cur].set(j.curves); acc[cur].fill(0); if(Array.isArray(j.accel)&&j.accel.length===ACC_SIZE) acc[cur].set(j.accel); setDirty(); render(); $("#pstatus").innerHTML='<span class="ok">imported — press Save to controller</span>'; }catch(err){ $("#pstatus").innerHTML=`<span class="err">${err.message}</span>`; } e.target.value=""; };
 
@@ -1570,7 +1670,8 @@ const CARDS=()=>[
    ${one("gyro_deadzone")}${one("gyro_fsr","")}<p class="note warn" id="gyFsrWarn" hidden></p>${one("gyro_odr","")}${one("gyro_mode","")}</div>`,
  `<div class="card"><h3>Gyro calibration</h3>
    ${one("gyro_auto_cal")}${one("gyro_chord_mode","")}${one("gyro_band_soft","soft = no jump at the edge")}
-   ${row("Dead bands","°/s, 0 and 0 = off",bandRows([["band:x","Pitch"],["band:z","Yaw"],["band:y","Roll"]]))}
+   ${row("Dead bands","°/s, 0 and 0 = off · only the gyro in the pad report (Steam Input, games); the gyro mouse has its own (Advanced)",bandRows([["band:x","Pitch"],["band:z","Yaw"],["band:y","Roll"]]))}
+   <div class="tools"><button id="tBandToMouse" class="ghost">Copy to mouse dead bands</button></div>
    <div class="tools"><button id="tCal">Calibrate drift</button><button id="tFull">Full calibration (+ dead bands)</button><button id="tReset">Reset to factory</button></div></div>`,
  `<div class="card"><h3>Gyro — activation and axes</h3>
    ${row("Gyro works","button or touch sensor, and how",ctlHtml("gm_act_button")+ctlHtml("gm_act_mode"))}
@@ -1597,9 +1698,18 @@ const CARDS=()=>[
    ${one("gm_qt_ms")}</div>`,
  `<details class="card"><summary>Advanced (mouse rates, mouse dead bands)</summary>
    ${one("gm_rate","")}${one("gm_rate_wl","")}${one("gm_band_soft","")}
-   ${row("Mouse dead bands","°/s, 0 and 0 = off (default)",bandRows([["gmb:p","Pitch"],["gmb:y","Yaw"],["gmb:r","Roll"]]))}</details>`,
+   ${row("Mouse dead bands","°/s, 0 and 0 = off (default) · only the gyro mouse / joystick; the gyro in the pad report (Steam Input) uses the Dead bands under Gyro calibration",bandRows([["gmb:p","Pitch"],["gmb:y","Yaw"],["gmb:r","Roll"]]))}
+   <div class="tools"><button id="tMouseToBand" class="ghost">Copy to gyro dead bands</button></div></details>`,
 ];
-function gyBuild(){ $("#gyCards").innerHTML=CARDS().join(""); }
+function gyBuild(){ $("#gyCards").innerHTML=CARDS().join("");
+  /* copy dead bands between the gyro (pad report) and the gyro mouse, soft / hard too; the page shows
+   * both on the same axes and signs (roll already flipped for the pad report), so the boxes copy as they are */
+  const BANDPAIRS=[["band:x","gmb:p"],["band:z","gmb:y"],["band:y","gmb:r"]];
+  const copyBands=(toMouse)=>{
+    for(const [g,m] of BANDPAIRS) for(const e of ["_lo","_hi"]){ const from=gyEl(`g_${toMouse?g:m}${e}`), to=gyEl(`g_${toMouse?m:g}${e}`); if(from&&to) to.value=from.value; }
+    const sf=gyEl(toMouse?"g_gyro_band_soft":"g_gm_band_soft"), st=gyEl(toMouse?"g_gm_band_soft":"g_gyro_band_soft"); if(sf&&st) st.value=sf.value;
+    $("#gyStatus").innerHTML=`<span class="warn">copied to the ${toMouse?"mouse":"gyro"} dead bands — press Apply or Save</span>`; };
+  $("#tBandToMouse").onclick=()=>copyBands(true); $("#tMouseToBand").onclick=()=>copyBands(false); }
 /* custom gyro curves (firmware v51.7+): global (slot g) or, with “this profile only”, the profile's */
 const gyCrvSlot=()=>document.getElementById("gyScope")&&$("#gyScope").value==="p"?cur:CRV_G;
 function gyCrvChanged(){ if(gyCrvSlot()===CRV_G){ crvDirtyG=true; $("#gyStatus").innerHTML='<span class="warn">curve changed — press Apply or Save</span>'; } else setDirty(); }
@@ -1692,7 +1802,33 @@ async function imuStockRead(){ const st=$("#imuStockSt"); try{ const v=await cfg
 $("#imuStock").onchange=async e=>{ const st=$("#imuStockSt"), v=e.target.checked?1:0;
   try{ await cfgSet("imu_stock",v); const back=await cfgGet("imu_stock");
     st.innerHTML=back===v?`<span class="ok">stored — switch the controller off and on again: ${v?"stock IMU":"this firmware's IMU (1 kHz)"} from then on</span>`:`<span class="warn">sent, but it reads back ${back} — try again</span>`;
-  }catch(err){ st.innerHTML=`<span class="err">${err.message}</span>`; } };
+  }catch(err){ st.innerHTML=`<span class="err">${err.message}</span>`; } stockAllShow(); };
+/* stock switches (firmware v51.22+): at once, stored; STOCK CONTROLLER MODE = all of them plus imu_stock */
+const STOCK_SW=[["tpStock","tp_stock","stock trackpads","trackpads"],["gripStock","grip_stock","stock grip sensors","grip sensors"],
+  ["stickStock","stick_stock","stock sticks","sticks"],["trigStock","trig_stock","stock triggers","triggers"],
+  ["stouchStock","stouch_stock","stock stick touch","stick touch"],["pclickStock","pclick_stock","stock trackpad click","trackpad click"],
+  ["rateStock","rate_stock","stock report rate (250/s)","report rate"]];
+/* optional switches, not part of STOCK CONTROLLER MODE */
+const STOCK_OPT=new Set(["rate_stock"]);
+function stockAllShow(){ const all=["imuStock",...STOCK_SW.filter(x=>!STOCK_OPT.has(x[1])).map(x=>x[0])].map(id=>$("#"+id)).filter(e=>!e.disabled);
+  const on=all.filter(e=>e.checked).length; $("#stockAll").checked=all.length>0&&on===all.length; $("#stockAll").indeterminate=on>0&&on<all.length;
+  $("#stockAll").disabled=all.length===0; }
+async function stockSwRead(){
+  for(const [id,n] of STOCK_SW){ const st=$("#"+id+"St");
+    try{ const v=await cfgGet(n); if(v===null){ $("#"+id).disabled=true; st.innerHTML='<span class="warn">this firmware does not have it (v51.22+)</span>'; continue; }
+      $("#"+id).disabled=false; $("#"+id).checked=v===1; st.textContent=v===1?"on (stored)":""; }catch(e){} }
+  stockAllShow(); }
+for(const [id,n,what,part] of STOCK_SW)
+  $("#"+id).onchange=async e=>{ const st=$("#"+id+"St"), v=e.target.checked?1:0;
+    try{ await cfgSet(n,v); const back=await cfgGet(n);
+      st.innerHTML=back===v?`<span class="ok">stored — ${v?what+" on":"this firmware's "+part+" again"}</span>`:`<span class="warn">sent, but it reads back ${back} — try again</span>`;
+    }catch(err){ st.innerHTML=`<span class="err">${err.message}</span>`; } stockAllShow(); };
+$("#stockAll").onchange=async e=>{ const st=$("#stockAllSt"), v=e.target.checked?1:0; let bad=[];
+  for(const [id,n] of [["imuStock","imu_stock"],...STOCK_SW]){ if($("#"+id).disabled||STOCK_OPT.has(n)) continue;
+    try{ await cfgSet(n,v); const back=await cfgGet(n); $("#"+id).checked=back===1; if(back!==v) bad.push(n); }catch(err){ bad.push(n); } }
+  st.innerHTML=bad.length?`<span class="warn">not stored: ${bad.join(", ")} — try again</span>`
+    :`<span class="ok">stored — ${v?"STOCK CONTROLLER MODE on (stock IMU after the controller is switched off and on again)":"this firmware's own handling again (IMU after switching off and on)"}</span>`;
+  await stockSwRead(); await imuStockRead(); };
 $("#imuBootOn").onclick=()=>imuBoot(0x04|0x08|0x10);
 $("#imuBootOff").onclick=()=>imuBoot(0);
 async function gyCrvSaveG(){ if(!fwCrv||!crvDirtyG) return true; const ok=await crvWrite(CRV_G); if(ok) crvDirtyG=false; return ok; }
@@ -1723,13 +1859,25 @@ async function gyRead(){
     if(fwCrv){ const d=await crvRead(CRV_G); if(d){ crv[CRV_G].set(d); crvDirtyG=false; } gyCrvRender(); }
     await gmOnRefresh();
     $("#gyStatus").innerHTML='<span class="ok">read</span>';
+    gySnap();
+    /* the Profile scope shows the profile's own values: a read (after a calibration, the gyro-joystick setup) must not leave the global ones there */
+    if(gyScope()==="p") gyScopeShow();
   }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
 async function put(n,v,save){ await cfgPut(n,v,save,true); }
+/* the Gyro tab's boxes as last read from the controller: a box the user did not touch is not written
+ * back (the controller may have changed it since: a 360° or full calibration with its buttons, Steam
+ * combinations), Save only stores what the controller has */
+const gyShown={};
+const gyVal=e=>e.type==="checkbox"?String(e.checked):e.value;
+function gySnap(){ for(const k in gyShown) delete gyShown[k]; document.querySelectorAll("#gyCards input,#gyCards select").forEach(e=>{ if(e.id) gyShown[e.id]=gyVal(e); }); }
+const gyTouched=n=>[`g_${n}`,`ga_${n}`,`g_${n}_lo`,`g_${n}_hi`].map(id=>document.getElementById(id)).filter(Boolean).some(e=>e.id in gyShown?gyVal(e)!==gyShown[e.id]:true);
+async function gyKeep(names){ for(const n of names){ await send("sc26re/"+n,0xEF); await cfgGet(n); cfgUnsaved.delete(n); } }
 async function gyWrite(save){
-  try{
+  try{ $("#gyStatus").textContent=save?"saving…":"applying…"; /* over the Puck or Bluetooth it takes a few seconds */
     for(const [n,,kind,o,scale] of GY){
       if(n==="#") continue;
+      if(!gyTouched(n)){ if(save) await gyKeep(kind==="band"?[`gyro_band_${n.slice(5)}_lo`,`gyro_band_${n.slice(5)}_hi`]:kind==="gband"?[`gm_band_${n.slice(4)}_lo`,`gm_band_${n.slice(4)}_hi`]:n==="cal360"?["gm_cal_hi","gm_cal_lo"]:[n]); continue; }
       if(kind==="band"){ const a=n.slice(5); let lo=Math.round((+gyEl(`g_${n}_lo`).value||0)*100), hi=Math.round((+gyEl(`g_${n}_hi`).value||0)*100);
         if(a==="y"){ const t=lo; lo=-hi; hi=-t; } await put(`gyro_band_${a}_lo`,Math.max(-2000,Math.min(0,lo)),save); await put(`gyro_band_${a}_hi`,Math.max(0,Math.min(2000,hi)),save); continue; }
       if(kind==="gband"){ const a=n.slice(4); await put(`gm_band_${a}_lo`,Math.max(-2000,Math.min(0,Math.round((+gyEl(`g_${n}_lo`).value||0)*100))),save); await put(`gm_band_${a}_hi`,Math.max(0,Math.min(2000,Math.round((+gyEl(`g_${n}_hi`).value||0)*100))),save); continue; }
@@ -1740,6 +1888,7 @@ async function gyWrite(save){
       await put(n,v,save);
     }
     if(gyEl("g_gyro_fsr")&&gyEl("g_gyro_fsr").value!=="") { gyGlobFsr=+gyEl("g_gyro_fsr").value; gyFsrWarn(); }
+    gySnap(); /* what is in the boxes is now on the controller */
     $("#gyStatus").innerHTML=`<span class="ok">${save?"saved":"applied until power-off"}</span>`;
   }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
@@ -1766,10 +1915,10 @@ gyBuild(); gyCrvRender();
 const LV=[
  ["Triggers",[["trig_click","Click point","% of travel for the digital click (full pull)"],["trig_deadzone","Released dead zone","% of travel that still reads 0"],["trig_filter","Smoothing","0 off, 1 light … 4 strong"]]],
  ["Reports and IMU",[["report_rate","Report rate","Hz: 1000, 500 or 250 (buttons always instant)"],["gyro_avg","Gyro averaging","1 = newest sample, 2 = average of 2 (less noise, +0.25 ms)"],["imu_pace","IMU read timing (USB)","0 = USB frame start (default), 1 = after the PC fetched, 2 = 1 ms timer"],["imu_i2c_khz","IMU bus speed","kHz, 400 standard … 800 faster"]]],
- ["Trackpads",[["tp_smoothing","Smoothing","filters finger jitter: 0 = off (rawest) · 5 = Valve stock · 10 = smoothest (a little more delay on slow moves). “Steam” ticked = automatic (5)"],["tp_rate","Reading rate","ms between trackpad readings: 1 = fastest, ~305/s (default) · 2 = 2 ms · 4 = Valve stock, 250/s. Pick 4 if the pads feel different in Steam Input (sensitivity, sliding). Takes effect immediately (v51.14+)"],["tp_click","Click pressure","how hard you must press for a pad click: 0 … 300, higher = harder. “Steam” ticked = follows Steam (stock 150)"],["tp_noise","Noise threshold","how strong a touch must be to count: 0 … 4000, higher = ignores light or accidental touches. “Steam” ticked = follows Steam (stock 250)"]]],
- ["Touch sensors",[["cap:0","Stick touch on (capsense)","raw value for a thumb touch; higher = less sensitive (default 720)"],["cap:1","Stick touch off","must be below “on” (default 80 % of on)"],["cap:2","Grip touch on (gripsense)","raw grip value for a touch (default 900)"],["grip_drift","Grip drift tracking","% of the grip touch level that may be taken as hands-off drift (default 60, 0 = off). Fixes grips that turn on and stay on after some play (v51.4+)"]]],
+ ["Trackpads",[["tp_smoothing","Smoothing","ignored while Stock trackpads is on (Stock settings) · filters finger jitter: 0 = off (rawest) · 5 = Valve stock · 10 = smoothest (a little more delay on slow moves). “Steam” ticked = automatic (5)"],["tp_rate","Reading rate","ignored while Stock trackpads is on · ms between trackpad readings: 1 = fastest, ~305/s (default) · 2 = 2 ms · 4 = Valve stock, 250/s. Pick 4 if the pads feel different in Steam Input (sensitivity, sliding). Takes effect immediately (v51.14+)"],["tp_click","Click pressure","how hard you must press for a pad click: 0 … 300, higher = harder. “Steam” ticked = follows Steam (stock 150)"],["tp_noise","Noise threshold","how strong a touch must be to count: 0 … 4000, higher = ignores light or accidental touches. “Steam” ticked = follows Steam (stock 250)"]]],
+ ["Touch sensors",[["cap:0","Stick touch on (capsense)","raw value for a thumb touch; higher = less sensitive (default 720)"],["cap:1","Stick touch off","must be below “on” (default 80 % of on)"],["cap:2","Grip touch on (gripsense)","raw grip value for a touch (default 900)"],["grip_drift","Grip drift tracking","ignored while Stock grip sensors is on (Stock settings) · % of the grip touch level that may be taken as hands-off drift (default 60, 0 = off). Fixes grips that turn on and stay on after some play (v51.4+)"]]],
  ["Haptics and sounds",[["haptic_gain","Haptics volume","dB, −24 … +6"],["trig_haptic","Trigger haptics on","0 = the grips · 1 = the trackpads (Valve) · 2 = both — Steam's trigger haptics and the firmware's below, whatever you touch (v51.4+)"],["trig_fw_haptic","Firmware trigger haptics","without Steam: 0 off · 1 tick · 2 click · 3 strong, when a trigger reaches the point below (v51.4+)"],["trig_fw_point","…at","% of trigger travel (default 85)"],["chime","Power-on chime",""],["drop_scream","Drop: scream chance","% per drop"],["drop_meow","Drop: meow chance","% per drop (scream + meow ≤ 100)"]]],
- ["Power and LED",[["led_brightness","LED brightness","%"],["auto_off","Auto power-off","minutes without input, 0 = never"],["link_lost_off","Off when the Puck / BT host is gone","minutes, 0 = never"],["remap_boot","Remapper at power-on","0 = as it was last (Steam + Menu) · 1 = always off, the controller starts in Steam mode (v51.4+)"]]],
+ ["Power and LED",[["led_brightness","LED brightness","%"],["auto_off","Auto power-off","minutes without input, 0 = never"],["link_lost_off","Off when the Puck / BT host is gone","minutes, 0 = never"],["dock_charge","On a charger while off","0 = starts when the USB port answers like a PC (as Valve's) · 1 = only charges until you press Steam, for charging stands on a USB hub; a cable to the PC does not switch it on either (v51.23+)"],["remap_boot","Remapper at power-on","0 = as it was last (Steam + Menu) · 1 = always off, the controller starts in Steam mode (v51.4+)"]]],
 ];
 function lvBuild(){
   $("#lvCards").innerHTML=LV.map(([t,l])=>`<div class="card"><h3>${t}</h3>${l.map(([n,lab,h])=>row(lab,h,
@@ -1799,8 +1948,8 @@ async function lvRead(){
     $("#lvStatus").innerHTML='<span class="ok">read</span>';
   }catch(e){ $("#lvStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
-async function lvWrite(save){
-  try{
+async function lvWrite(save){ let chimeErr="";
+  try{ $("#lvStatus").textContent=save?"saving…":"applying…";
     const cv=[0,1,2].map(k=>lvE("lvau_cap:"+k).checked?0:Math.max(0,Math.round(+lvE("lv_cap:"+k).value||0)));
     if(cv[0]&&cv[1]&&cv[1]>=cv[0]) throw new Error("stick touch “off” must be below “on”");
     if(lvE("lv_cap:0").value!==""||cv.every(x=>x===0)&&lvE("lvau_cap:0").checked){ const le=x=>[x&255,(x>>8)&255]; const want=[...le(cv[0]),...le(cv[1]),...le(cv[2])];
@@ -1809,14 +1958,14 @@ async function lvWrite(save){
     /* the chime only when it was read or chosen here (not the list's first entry over the setting) */
     if(lvE("lv_chime").dataset.ok){ try{ const w=+lvE("lv_chime").value;
       for(let a=0;a<4;a++){ await send("user/haptic_boot_level",0xEE,[w]); const got=await read("user/haptic_boot_level"); if(!got||!got.length||got[0]===w) break; }
-      if(save){ await send("user/haptic_boot_level",0xEF); await read("user/haptic_boot_level"); } }catch(e){} }
+      if(save){ await send("user/haptic_boot_level",0xEF); await read("user/haptic_boot_level"); } }catch(e){ chimeErr=e.message; } }
     for(const [,l] of LV) for(const [n] of l){
       if(n==="chime"||n.startsWith("cap:")) continue;
       const cb=lvE("lvau_"+n), inp=lvE("lv_"+n);
       if(!cb.checked&&inp.value==="") continue;
       await put(n,cb.checked?-32768:Math.round(+inp.value),save);
     }
-    $("#lvStatus").innerHTML=`<span class="ok">${save?"saved":"applied until power-off"}</span>`;
+    $("#lvStatus").innerHTML=`<span class="ok">${save?"saved":"applied until power-off"}</span>`+(chimeErr?`<span class="warn"> — power-on chime not written (${chimeErr}): try again</span>`:"");
   }catch(e){ $("#lvStatus").innerHTML=`<span class="err">${e.message}</span>`; }
 }
 
@@ -1836,12 +1985,12 @@ $("#cGyFull").onclick=async()=>{
     for(let t=0;t<200;t++){ await sleep(400); let r=null; try{ r=await read("sc26re/gyro_full_cal"); }catch(e){}
       const st=r&&r.length?r[0]:null; if(st===null) continue;
       const why=r.length>=2?({1:" — it was touched",2:" — the gyro moved",3:" — the gyro sends no data",4:" — could not save"}[r[1]]||""):"";
-      if(st===6){ cSet("cGyStatus",'<span class="ok">full calibration done and saved (dead bands set)</span>'); return; }
+      if(st===6){ cSet("cGyStatus",'<span class="ok">full calibration done and saved (dead bands set)</span>'); if(gyScope()!=="p") await gyRead(); return; }
       if(st===7){ cSet("cGyStatus",`<span class="err">failed${why}; old calibration kept</span>`); return; }
       if(steps[st]) cSet("cGyStatus",steps[st]+" don’t touch the controller"+why); }
   }catch(e){ cSet("cGyStatus",`<span class="err">${e.message}</span>`); } };
 $("#cGyReset").onclick=async()=>{ if(!confirm("Reset the gyro calibration to factory (dead bands off)?")) return;
-  try{ await send("sc26re/gyro_reset",0xF0); cSet("cGyStatus",'<span class="ok">reset to factory</span>'); }catch(e){ cSet("cGyStatus",`<span class="err">${e.message}</span>`); } };
+  try{ await send("sc26re/gyro_reset",0xF0); cSet("cGyStatus",'<span class="ok">reset to factory</span>'); await sleep(300); if(gyScope()!=="p") await gyRead(); }catch(e){ cSet("cGyStatus",`<span class="err">${e.message}</span>`); } };
 stickCalMount($("#cStCal"),{ read:p=>read(p), cmd:p=>send(p,0xF0) });
 $("#cStZero").onclick=async()=>{ try{ cSet("cStStatus","hands off the sticks…"); await send("sc26re/zero_sticks",0xF0); await sleep(800); cSet("cStStatus",'<span class="ok">sticks zeroed and saved</span>'); }catch(e){ cSet("cStStatus",`<span class="err">${e.message}</span>`); } };
 let trStep=0;
@@ -1858,7 +2007,8 @@ $("#cTrZero").onclick=async()=>{ try{ cSet("cTrStatus","keep both triggers relea
 const calTool=(path,msg)=>async()=>{ try{ await send(path,0xF0); cSet("cCalStatus",`<span class="ok">${msg}</span>`); }catch(e){ cSet("cCalStatus",`<span class="err">${e.message}</span>`); } };
 $("#cCalStart").onclick=calTool("sc26re/gm_cal_start","armed — press the calibration button (or Start turn)");
 $("#cCalTurn").onclick=calTool("sc26re/gm_cal_turn","turning… press the button (or Stop) exactly at 360°");
-$("#cCalStop").onclick=async()=>{ await calTool("sc26re/gm_cal_stop","saved")(); try{ const hi=await cfgGet("gm_cal_hi"), lo=await cfgGet("gm_cal_lo"); cSet("cCalStatus",`<span class="ok">saved — ${hi*32768+lo} counts per 360°</span>`); }catch(e){} };
+$("#cCalStop").onclick=async()=>{ await calTool("sc26re/gm_cal_stop","saved")(); try{ const hi=await cfgGet("gm_cal_hi"), lo=await cfgGet("gm_cal_lo"); cSet("cCalStatus",`<span class="ok">saved — ${hi*32768+lo} counts per 360°</span>`);
+    /* the Gyro tab's box too: a Save there would put the old value back */ const f=document.getElementById("g_cal360"); if(f) f.value=hi*32768+lo; }catch(e){} };
 $("#cCalCancel").onclick=calTool("sc26re/gm_cal_cancel","cancelled");
 $("#cChord").onchange=async e=>{ try{ await cfgSet("gyro_chord_mode",+e.target.value); const g=document.getElementById("g_gyro_chord_mode"); if(g) g.value=e.target.value;
     cSet("cGyStatus",`<span class="ok">saved — Steam + X (3 s) now runs ${+e.target.value?"drift only":"the full calibration"}</span>`); }catch(err){ cSet("cGyStatus",`<span class="err">${err.message}</span>`); } };
@@ -1909,7 +2059,10 @@ function gyScopeShow(){ const p=gyScope()==="p", b=prof[cur];
   $("#gyPflags").hidden=!p; $("#gySave").hidden=p; $("#gyApply").textContent=p?"Put in profile":"Apply"; $("#gyOwn").checked=(b[17]&2)!==0; $("#gyAuto").checked=(b[17]&4)!==0;
   $("#gyScopeNote").innerHTML=p?`Profile ${cur+1}${nameOf(b)?" “"+nameOf(b)+"”":""}: its own gyro range, gyro mouse / joystick, activation, ratchet and quick turns (greyed settings are global). <b>Apply</b> puts the values in the profile — then <b>Save to controller</b> on “Buttons &amp; profiles”.`
     :`Global: used by every profile that has no gyro settings of its own (and when the remapper is off) — the same settings as in the report meter. <b>Apply</b> = until power-off, <b>Save</b> = kept.`;
-  gyInputs(p); if(p){ if(b[17]&2) gyFromProfile(); } gyFsrWarn(); gyCrvRender(); }
+  gyInputs(p); if(p){ if(b[17]&2) gyFromProfile(); else gyShowGlobal(); } gyFsrWarn(); gyCrvRender(); }
+/* a profile without gyro settings of its own uses the global ones: show those (as last read), not the
+ * previous profile's own (ticking "its own gyro settings" copies what is shown) */
+function gyShowGlobal(){ for(const [id,v] of Object.entries(gyShown)){ const e=document.getElementById(id); if(!e) continue; if(e.type==="checkbox") e.checked=v==="true"; else e.value=v; } }
 $("#gyScope").onchange=async()=>{ if(gyScope()==="g") await gyRead(); gyScopeShow(); };
 $("#gyOwn").onchange=e=>{ const b=prof[cur]; if(e.target.checked&&!(b[17]&2)) gyToProfile(); b[17]=(b[17]&~2)|(e.target.checked?2:0); setDirty(); gyScopeShow(); };
 $("#gyAuto").onchange=e=>{ const b=prof[cur]; b[17]=(b[17]&~4)|(e.target.checked?4:0); setDirty(); };
@@ -1919,7 +2072,8 @@ $("#gyAuto").onchange=e=>{ const b=prof[cur]; b[17]=(b[17]&~4)|(e.target.checked
   const toP=()=>{ const b=prof[cur]; gyToProfile(); setDirty(); gyFsrWarn(); $("#gyStatus").innerHTML=(b[17]&2)?'<span class="ok">in the profile — press Save to controller</span>'
     :'<span class="warn">in the profile, but “this profile uses its own gyro settings” is off: the controller keeps using the global gyro settings until you tick it. Then Save to controller.</span>'; };
   const crvG=async()=>{ try{ if(!await gyCrvSaveG()) $("#gyStatus").innerHTML='<span class="err">the curve did not read back the same — try again</span>'; }catch(e){ $("#gyStatus").innerHTML=`<span class="err">${e.message}</span>`; } };
-  $("#gyApply").onclick=async()=>{ if(gyScope()==="p") return toP(); await a(); await crvG(); };
+  $("#gyApply").onclick=async()=>{ if(gyScope()==="p") return toP(); const c=crvDirtyG; await a(); await crvG();
+    if(c&&!crvDirtyG&&/applied/.test($("#gyStatus").textContent)) $("#gyStatus").innerHTML='<span class="ok">applied until power-off — the curve is stored at once</span>'; };
   $("#gySave").onclick=async()=>{ if(gyScope()==="p") return toP(); await s2(); await crvG(); }; }
 
 /* ---- output monitor: what the remapper is sending right now ---- */
@@ -2007,11 +2161,14 @@ stCompute();
 $("#lvRead").onclick=lvRead; $("#lvApply").onclick=()=>lvWrite(false); $("#lvSave").onclick=()=>lvWrite(true);
 async function tool(op,path,msg){ try{ if(op===0xB5){ const b=new Uint8Array(63); b[0]=0xB5; await serial(()=>ctl().sendFeatureReport(1,b)); } else await send(path,op); $("#tStatus").innerHTML=`<span class="ok">${msg}</span>`; }catch(e){ $("#tStatus").innerHTML=`<span class="err">${e.message}</span>`; } }
 $("#tCal").onclick=()=>tool(0xB5,"","measuring — don't touch the controller for 2 s");
-$("#tFull").onclick=()=>tool(0xF0,"sc26re/gyro_full_cal","full calibration started — put the controller down and let go (about 15 s, chime when done)");
-$("#tReset").onclick=()=>{ if(confirm("Reset the gyro calibration to factory (dead bands off)?")) tool(0xF0,"sc26re/gyro_reset","gyro calibration reset"); };
-$("#tCalStart").onclick=async()=>{ await gyWrite(false); tool(0xF0,"sc26re/gm_cal_start","360° calibration armed — press the calibration button (or start turn)"); };
+$("#tFull").onclick=async()=>{ await tool(0xF0,"sc26re/gyro_full_cal","full calibration started — put the controller down and let go (about 15 s, chime when done)");
+  /* it sets the dead bands: show them, so a later Save does not put the old ones back */ setTimeout(()=>{ if(gyScope()!=="p") gyRead(); },17000); };
+$("#tReset").onclick=async()=>{ if(!confirm("Reset the gyro calibration to factory (dead bands off)?")) return; await tool(0xF0,"sc26re/gyro_reset","gyro calibration reset"); setTimeout(()=>{ if(gyScope()!=="p") gyRead(); },500); };
+$("#tCalStart").onclick=async()=>{ if(gyScope()!=="p") await gyWrite(false); /* profile scope: the form shows the profile's values, not the global ones */ tool(0xF0,"sc26re/gm_cal_start","360° calibration armed — press the calibration button (or start turn)"); };
 $("#tCalTurn").onclick=()=>tool(0xF0,"sc26re/gm_cal_turn","turning…");
-$("#tCalStop").onclick=async()=>{ await tool(0xF0,"sc26re/gm_cal_stop","saved"); setTimeout(gyRead,500); };
+$("#tCalStop").onclick=async()=>{ const pend=GY.some(([n])=>cfgUnsaved.has(n)||cfgUnsaved.has("gm_band_"+n.slice(4)+"_lo")||cfgUnsaved.has("gyro_band_"+n.slice(5)+"_lo"));
+  await tool(0xF0,"sc26re/gm_cal_stop",pend?"360° calibration saved — your other gyro changes are only applied until power-off: press Save to keep them":"360° calibration saved");
+  { const t=$("#tStatus").firstChild; if(pend&&t&&t.className==="ok") t.className="warn"; } setTimeout(()=>{ if(gyScope()!=="p") gyRead(); },500); };
 $("#tCalCancel").onclick=()=>tool(0xF0,"sc26re/gm_cal_cancel","cancelled");
 render();
 

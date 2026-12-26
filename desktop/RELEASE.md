@@ -1,8 +1,53 @@
-## SC26RE-1kHz Companion 1.6.1 for Windows and Linux
+## SC26RE-1kHz Companion 1.7.2 for Windows and Linux
 
-Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing.
+Special thanks to **Rhyn0_Rang3r**, our Discord tester, for making the Linux version and for testing, and to **Wolv** for all the testing behind a Brook Wingman on the Switch.
 
-**New in 1.6.1: the remapper as in firmware v51.21**
+**New in 1.7.2: the pages as in firmware v51.23**
+- **Finger haptics** in every remapper trackpad mode except "to Steam": off, weak, medium (default) or strong for each trackpad and profile. Steam layouts bring their trackpad haptic intensity along (needs firmware v51.23).
+- **On a charger while off** (Controller settings, Power and LED): 1 = a charger only charges an "off" controller until Steam is pressed, for charging stands on a USB hub (needs firmware v51.23).
+- **Firmware Patcher** (Valve's own firmware): "USB 1000 Hz only" keeps Valve's report thread priority 8, by zofrea1.
+- **How it works** tab: sections on both. The firmware test page checks them too.
+- The app comes in the firmware release from now on, and its update check looks there too.
+
+**From 1.7.1: remapper fixes (no new firmware needed)**
+- **Gyro & gyro mouse → Save now always stores.** It skipped every value that was the same as what the page had read from the controller. A value that was only applied (Apply, or set in an earlier connection) was then never stored, and it was gone after the next power-off. Gyro mouse settings set on the cable came back to the old ones after switching to the Puck.
+- **360° calibration:** it no longer says only "saved" when other gyro changes are still only applied (it tells you to press Save). In the Profile scope it no longer copies the profile's values into the global settings.
+- **Full calibration and Reset gyro calibration:** the Gyro tab shows the new dead bands afterwards, so a Save does not put the old ones back.
+- **Gyro curve:** Apply says that the curve is stored at once.
+- **Controller settings:** if the power-on chime cannot be written, the page says so instead of "saved".
+- **Trackpad 3 × 3 grid:** a grid with the default lines showed them all in the centre (the controller uses thirds); the lines can no longer cross, so no column or row is left without a zone.
+- **Mode shift on a stick or trackpad:** switching it on copies the whole mode, its scale, edge spin, radial slices, mouse region and flick haptics included (they started at their defaults).
+- **Reload / Connect** with unsaved profile changes asks before loading the controller's profiles over them; kept, they are saved with their curves and accelerometer settings too.
+- **Calibration tab:** after a full calibration or a gyro reset the Gyro tab shows the new dead bands.
+- **Gyro tab, values the controller changed itself:** Save and Apply write only the boxes you changed. A 360° calibration with the controller's buttons, or one on the Calibration tab, is no longer undone by a later Save with the old counts per 360°.
+- **Profile scope on the Gyro tab:** a read (after a calibration, or Set gyro as joystick) no longer puts the global values in the boxes while the profile's own are shown.
+- **Clear profile, a preset and a Steam Input import** switch the profile's custom stick curves and accelerometer off too. The old curve stayed on for the new profile.
+- **Copy this profile to** copies its custom curves and accelerometer settings too.
+- **Clear input** also clears the input's timing and haptics when / where.
+- **Xbox pad warning** also sees Xbox actions on gyro tilt, stick and D-pad diagonals.
+- **Profile names with Polish (or other non-English) letters** are cut at a whole letter: a name filling all 13 bytes no longer ends in “�” (also for Steam Input imports), and the name box shows at once what fits.
+- **Saving and loading profiles one at a time:** Save to controller clicked again, Reload or a Steam Input import during a save waits for it to finish (two uploads went to the controller at once, mixed).
+- **Profile scope on the Gyro tab:** a profile without gyro settings of its own shows the global ones, not the previous profile's own (ticking “its own gyro settings” copies what is shown).
+- **Gyro tab and Controller settings:** Apply and Save say “applying…” / “saving…” while they run (a few seconds over the Puck or Bluetooth).
+- **Chord:** the list no longer offers LT / RT soft pull. The firmware takes only buttons as a chord, so a binding chorded with a soft pull never fired (a mode shift by soft pull works as before). A profile that has one shows it marked, to pick a button instead.
+- **Cycle bindings** show every set in the list (A → B → C), not just the first one, and no more “hold” / “turbo” labels that do not apply with cycle.
+- **Macro steps and accelerometer gestures** no longer offer the wheel, profile switches or starting a macro: the firmware holds their actions for a time and those fire only on a press, so they did nothing there. One a profile already has is shown, marked.
+- **Dead zones shown as the firmware uses them:** a stick as a D-pad, its radial menu and Single button count at least 5 %, a trackpad radial menu's centre at least 20 % (a stick radial menu with 0 showed 30 %).
+- **How it works:** the remapper works over Bluetooth too.
+
+**From 1.7.0: gyro mouse densify and the remapper as in firmware v51.22**
+- **Gyro mouse densify** (tray icon → Gyro mouse densify: Off, 1000, 2000 (recommended) or 4000 per second): while the app runs, the gyro mouse movement comes to the app instead of a mouse report, and the app moves the cursor in smaller steps at a steady rate. The total movement stays the same. It works over USB, the Puck and Bluetooth, for the remapper's gyro mouse and the Steam + View one; when the app is closed the controller sends mouse reports again (needs firmware v51.22).
+- For a problem report, start the app with the environment variable `SC26RE_DENSIFY_DIAG=1`: it writes `sc26re-densify-diag.txt` to Downloads and shows the densify counters in the tray tooltip.
+- Remapper: a new **Stock settings** tab. **STOCK CONTROLLER MODE** and single switches make the sticks, triggers, trackpads, grip sensors, stick touch, trackpad click and IMU work exactly as in Valve's firmware; there is also an optional **Stock report rate** (250/s). Stock IMU moved here from the Gyro tab (needs firmware v51.22).
+- **How it works** tab: new sections on the Stock settings and the gyro mouse densify.
+- Firmware test page: its rate checks over Bluetooth and the Puck follow what those links carry.
+
+**From 1.6.2: the two sets of gyro dead bands explained, and copied with one button**
+- Gyro page: the **Dead bands** under Gyro calibration now say they act only on the gyro Steam Input and games read, and the **Mouse dead bands** (Advanced) that they act only on the firmware's gyro mouse / joystick.
+- **Copy to mouse dead bands** and **Copy to gyro dead bands** copy the values and soft / hard from one set to the other (then Apply or Save).
+- **How it works** tab: a new paragraph on the two sets under Gyro. No new firmware needed.
+
+**From 1.6.1: the remapper as in firmware v51.21**
 - **How it works** tab: a new section **Gyro mouse over the Puck**, on how the gyro mouse and the pad share the Puck (the pad fills the gaps between mouse reports, up to 250 a second; needs firmware v51.21).
 
 **From 1.6.0: SC2 Overlay is now SC26RE-1kHz Companion**

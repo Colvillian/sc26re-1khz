@@ -192,6 +192,16 @@ def stick_dpad_and_click():
     s.run(40, L3=1); assert 0xE0 in held(s); s.run(40, L3=0)
 
 @test
+def trackpad_haptic_intensity_is_the_finger_haptics():
+    """v51.23: Steam's haptic_intensity on a trackpad group = the pad's finger haptics, both ways"""
+    for hi, want in (("0", 1), ("1", 2), ("2", 0), ("3", 4)):
+        tp = group(1, "absolute_mouse", settings={"haptic_intensity": hi})
+        r, p = one([tp], [(1, "right_trackpad active")])
+        assert p.b[3750] == want, (hi, p.b[3750])
+        t = vdf(export=[list(p.b)])["text"]
+        assert '"haptic_intensity"\t\t"%s"' % hi in t, (hi, t[:2000])
+
+@test
 def joystick_mouse_on_stick_and_trackpad_mouse():
     st = group(0, "joystick_mouse", settings={"sensitivity": "200", "sensitivity_vert_scale": "50"})
     tp = group(1, "absolute_mouse", inp("click", act(binding="mouse_button LEFT, , ")), {"sensitivity": "150", "trackball": "0"})
@@ -395,7 +405,7 @@ def roundtrip_of_rich_config():
     txt = config(G, [(0, "Default", [(0, "button_diamond active"), (1, "right_joystick active"), (2, "right_trackpad active"), (3, "left_trackpad active"),
                                       (4, "right_trigger active"), (5, "switch active"), (6, "button_diamond inactive modeshift"), (7, "gyro active"), (8, "dpad active")])])
     r, e = roundtrip(txt)
-    assert all("Xbox 360 pad" in n or "3D to 2D" in n or "soft press" in n for n in r["notes"]), r["notes"]
+    assert all(("Xbox 360 pad" in n or "the Xbox pad" in n) or "3D to 2D" in n or "soft press" in n for n in r["notes"]), r["notes"]
     assert not e["dropped"], e["dropped"]
 
 @test

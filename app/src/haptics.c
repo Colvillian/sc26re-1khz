@@ -17,6 +17,7 @@
 #include "valve_settings.h"
 #include "ibex_settings_registry.h"
 #include "sdl/controller_structs.h"
+#include "hwtest.h"
 
 LOG_MODULE_REGISTER(haptics);
 
@@ -540,10 +541,12 @@ int haptics_init(void)
 		k_thread_create(&haptics_thread, haptics_stack, K_THREAD_STACK_SIZEOF(haptics_stack),
 		                haptics_thread_main, &haptics_msgq, NULL, NULL,
 		                K_PRIO_PREEMPT(HAPTICS_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
+		HWT_THREAD("hapt", &haptics_thread);
 		k_thread_create(&haptics_pcm_thread, haptics_pcm_stack,
 		                K_THREAD_STACK_SIZEOF(haptics_pcm_stack), haptics_thread_main,
 		                &haptics_pcm_msgq, NULL, NULL, K_PRIO_PREEMPT(HAPTICS_THREAD_PRIORITY),
 		                K_FP_REGS, K_NO_WAIT);
+		HWT_THREAD("hapt_pcm", &haptics_pcm_thread);
 	}
 	if(atomic_cas(&haptics_script_work_ready, 0, 1))
 	{
@@ -626,6 +629,8 @@ static atomic_t trigger_haptic_until_ms[2];
 /* Finger resting on a pad (e.g. touch-to-enable gyro) = no movement for this long. */
 #define PAD_STILL_MS 100
 #define PAD_STILL_MOVE 600
+/* a finger that moved within this long is using its trackpad (a slow drag moves 600 in ~200 ms) */
+#define PAD_IN_USE_MS 300
 static atomic_t gyro_haptic_until_ms;
 static atomic_t pad_moved_ms[2];
 static int16_t pad_last_x[2];
@@ -729,8 +734,32 @@ int haptics_host_log(uint8_t *buf, size_t cap)
 	return (int)n;
 }
 
+/* the trackpads (LEFT_0 / RIGHT_0) a finger is moving on now: Steam's trackpad haptics (mouse,
+ * joystick, scroll ticks) go there with the same gains as its rotational haptics, and while a trigger
+ * is pulled; they stay on the trackpad (v51.23: they went to the grips while the controller turned,
+ * i.e. almost always in the hand, or while the trigger of that side was pulled) */
+static uint8_t pads_in_use(void)
+{
+	uint8_t m = 0;
+#if CONFIG_IBEX_HAPTICS_GYRO_ON_GRIPS
+	static const uint8_t pad[2] = { HAPTICS_CHANNEL_LEFT_0, HAPTICS_CHANNEL_RIGHT_0 };
+	int32_t now = (int32_t)k_uptime_get_32();
+
+	for(int i = 0; i < 2; ++i)
+	{
+		if(atomic_get(&trackpad_touched[i]) && now - (int32_t)atomic_get(&pad_moved_ms[i]) < PAD_IN_USE_MS)
+		{
+			m |= pad[i];
+		}
+	}
+#endif
+	return m;
+}
+
 static uint8_t haptics_redirect_channels(uint8_t channels, bool trigger_pulse, bool gyro_tick)
 {
+	const uint8_t keep = pads_in_use();
+
 	trigger_redirect_pending = false;
 	split_both_pending = false;
 #if CONFIG_IBEX_HAPTICS_TRIGGERS_ON_GRIPS
@@ -746,7 +775,8 @@ static uint8_t haptics_redirect_channels(uint8_t channels, bool trigger_pulse, b
 
 		for(int i = 0; i < 2; ++i)
 		{
-			if((channels & pad[i]) != 0 && (int32_t)(atomic_get(&trigger_haptic_until_ms[i]) - now) > 0)
+			if((channels & pad[i]) != 0 && (keep & pad[i]) == 0 &&
+			   (int32_t)(atomic_get(&trigger_haptic_until_ms[i]) - now) > 0)
 			{
 				out = (uint8_t)((out & ~pad[i]) | haptics_place_channels(place, pad[i]));
 				trigger_redirect_pending = place != 1;
@@ -761,8 +791,10 @@ static uint8_t haptics_redirect_channels(uint8_t channels, bool trigger_pulse, b
 	 * while the controller turns, whatever is touched */
 	if(gyro_tick && (int32_t)(atomic_get(&gyro_haptic_until_ms) - (int32_t)k_uptime_get_32()) > 0)
 	{
-		channels = haptics_place_channels(sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT), channels);
-		split_both_pending |= sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT) == 2;
+		uint8_t mv = channels & ~keep;
+
+		channels = (uint8_t)((channels & keep) | haptics_place_channels(sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT), mv));
+		split_both_pending |= sc26re_cfg_get(SC26RE_CFG_GYRO_HAPTIC_AT) == 2 && mv != 0;
 	}
 #endif
 	hl_out = channels;
@@ -1013,6 +1045,8 @@ static uint32_t haptics_approx_hypot(int32_t x, int32_t y)
 	return (value + 512U) >> 10;
 }
 
+static bool pad_move_is_owned(int i);
+
 void haptics_touchpad_update(bool right, bool pressure_active, bool touch_active, int16_t x,
                              int16_t y)
 {
@@ -1051,7 +1085,14 @@ void haptics_touchpad_update(bool right, bool pressure_active, bool touch_active
 	}
 
 	(void)ibex_setting_get(SETTING_HAPTIC_INCREMENT, &increment);
-	if(touch_active)
+	if(touch_active && pad_move_is_owned(right ? 1 : 0))
+	{
+		/* v51.23: the remapper plays this trackpad's movement haptics (its own setting) */
+		state->x = x;
+		state->y = y;
+		state->move_count = 0;
+	}
+	else if(touch_active)
 	{
 		if(state->touched)
 		{
@@ -1062,7 +1103,8 @@ void haptics_touchpad_update(bool right, bool pressure_active, bool touch_active
 				state->y = y;
 				state->move_count++;
 			}
-			if(HAPTICS_LIZARD_MOVE_THRESHOLD * state->move_count > (uint32_t)MAX(increment, 0))
+			/* stock 0x1cbd0: signed compare with Steam's haptic_increment (14) */
+			if((int32_t)(HAPTICS_LIZARD_MOVE_THRESHOLD * state->move_count) > (int32_t)increment)
 			{
 				struct haptics_effect effect = {
 					.type = HAPTICS_EFFECT_TICK,
@@ -1778,6 +1820,59 @@ static bool is_gyro_bump(int8_t steam_db)
 }
 #endif
 
+/* where a haptic command from the PC plays: channels, -1 = dropped */
+static int haptic_command_route(uint8_t side, bool gyro_tick)
+{
+	uint8_t channels;
+
+	channels = haptics_command_channels(side);
+	/* the firmware plays its own rotational haptics (gm_rot_haptic): Steam's are dropped, but
+	 * not on a trackpad the finger is moving on (Steam's trackpad haptics have the same gains) */
+	if(gyro_tick && sc26re_cfg_get(SC26RE_CFG_GM_ROT_HAPTIC) > 0 &&
+	   (int32_t)(atomic_get(&gyro_haptic_until_ms) - (int32_t)k_uptime_get_32()) > 0)
+	{
+		channels &= pads_in_use();
+		if(channels == 0)
+		{
+			return -1;
+		}
+	}
+	/* v51.4 test 7: a command aimed at a trackpad while its trigger is pulled counts as a
+	 * trigger haptic too (Steam sends trigger feedback as commands, not only as pulses) */
+	return haptics_redirect_channels(channels, !gyro_tick, gyro_tick);
+}
+
+#ifdef CONFIG_IBEX_HWTEST
+/* firmware test: where a command would play with the given state, without playing it. state: 1 a
+ * finger moving on the right trackpad, 2 resting there, 4 the controller turning, 8 the right
+ * trigger pulled. Nothing else runs meanwhile, and the real state is put back. */
+int haptics_hwtest_route(uint8_t state, uint8_t side, bool gyro_tick)
+{
+	k_sched_lock();
+	int32_t now = (int32_t)k_uptime_get_32();
+	atomic_val_t t = atomic_get(&trackpad_touched[1]), m = atomic_get(&pad_moved_ms[1]);
+	atomic_val_t g = atomic_get(&gyro_haptic_until_ms), r = atomic_get(&trigger_haptic_until_ms[1]);
+	bool pend = trigger_redirect_pending, both = split_both_pending;
+	uint8_t hl_was = hl_out;
+	int c;
+
+	atomic_set(&trackpad_touched[1], (state & 3U) != 0U ? 1 : 0);
+	atomic_set(&pad_moved_ms[1], (state & 1U) != 0U ? now : now - 2000);
+	atomic_set(&gyro_haptic_until_ms, (state & 4U) != 0U ? now + 100 : now - 1);
+	atomic_set(&trigger_haptic_until_ms[1], (state & 8U) != 0U ? now + 100 : now - 1);
+	c = haptic_command_route(side, gyro_tick);
+	atomic_set(&trackpad_touched[1], t);
+	atomic_set(&pad_moved_ms[1], m);
+	atomic_set(&gyro_haptic_until_ms, g);
+	atomic_set(&trigger_haptic_until_ms[1], r);
+	trigger_redirect_pending = pend;
+	split_both_pending = both;
+	hl_out = hl_was;
+	k_sched_unlock();
+	return c;
+}
+#endif
+
 static int handle_haptic_command(const uint8_t *data, size_t len, bool log)
 {
 	struct haptics_effect command;
@@ -1791,15 +1886,13 @@ static int handle_haptic_command(const uint8_t *data, size_t len, bool log)
 	{
 		bool gyro_tick = data[1] == HAPTIC_TYPE_TICK && is_gyro_level((int8_t)data[2]);
 
-		/* the firmware plays its own rotational haptics (gm_rot_haptic): Steam's are dropped */
-		if(gyro_tick && sc26re_cfg_get(SC26RE_CFG_GM_ROT_HAPTIC) > 0 &&
-		   (int32_t)(atomic_get(&gyro_haptic_until_ms) - (int32_t)k_uptime_get_32()) > 0)
+		int c = haptic_command_route(data[0], gyro_tick);
+
+		if(c < 0)
 		{
 			return 0;
 		}
-		/* v51.4 test 7: a command aimed at a trackpad while its trigger is pulled counts as a
-		 * trigger haptic too (Steam sends trigger feedback as commands, not only as pulses) */
-		channels = haptics_redirect_channels(haptics_command_channels(data[0]), !gyro_tick, gyro_tick);
+		channels = (uint8_t)c;
 	}
 	if(log)
 	{
@@ -2412,6 +2505,41 @@ int haptics_play_feedback_at(uint8_t level, int16_t place, uint8_t pad_channels)
 		return haptics_play_feedback(level, grips);
 	}
 	return haptics_play_feedback(level, haptics_place_channels(place, pad_channels));
+}
+
+static atomic_t pad_move_owned_ms[2];
+
+void haptics_pad_move_owned(bool right)
+{
+	atomic_set(&pad_move_owned_ms[right ? 1 : 0], (int32_t)k_uptime_get_32() | 1);
+}
+
+static bool pad_move_is_owned(int i)
+{
+	int32_t t = (int32_t)atomic_get(&pad_move_owned_ms[i]);
+
+	return t != 0 && (int32_t)k_uptime_get_32() - t < 100;
+}
+
+int haptics_play_pad_move(uint8_t strength, uint8_t kind, bool right)
+{
+	/* weak / medium / strong; the stock lizard mode tick is +2 dB */
+	static const int8_t tick_db[3] = { -6, -2, 2 };
+	static const int8_t edge_db[3] = { -6, -3, 0 };
+	struct haptics_effect effect = {
+		.type = kind == 2U ? HAPTICS_EFFECT_CLICK : HAPTICS_EFFECT_TICK,
+		.channels = right ? HAPTICS_CHANNEL_RIGHT_0 : HAPTICS_CHANNEL_LEFT_0,
+		.duration_ms = kind == 2U ? HAPTICS_CLICK_DURATION_MS : HAPTICS_TICK_DURATION_MS,
+	};
+
+	if(strength < 1U || strength > 3U)
+	{
+		return 0;
+	}
+	effect.gain_db = kind == 2U ? edge_db[strength - 1U]
+	                            : (int8_t)(tick_db[strength - 1U] + (kind == 1U ? 4 : 0));
+	haptics_pad_move_owned(right);
+	return haptics_submit_effect(&effect);
 }
 
 /* remapper / gyro feedback: 1 tick, 2 click, 3 strong pulse */

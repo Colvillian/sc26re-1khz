@@ -10,6 +10,7 @@
 #include <zephyr/sys/util.h>
 
 #include "analog.h"
+#include "hwtest.h"
 #include "calibration.h"
 #include "controller.h"
 #include <hal/nrf_power.h>
@@ -123,10 +124,37 @@ uint32_t hardware_read_buttons(void)
 	int64_t now = k_uptime_get();
 	uint32_t pressed = stable;
 
+	/* each GPIO port read once a pass (logical values, like gpio_pin_get_dt): reading every
+	 * button on its own took the GreenPAK expander's lock 15 times a pass (v51.22) */
+	const struct device *port_dev[3] = { NULL, NULL, NULL };
+	gpio_port_value_t port_val[3] = { 0, 0, 0 };
+	bool port_ok[3] = { false, false, false };
+
 	for(size_t i = 0; i < ARRAY_SIZE(buttons); ++i)
 	{
 		uint32_t mask = buttons[i].report_mask;
-		bool raw = gpio_pin_get_dt(&buttons[i].gpio) > 0;
+		const struct device *dev = buttons[i].gpio.port;
+		size_t p = 0;
+
+		while(p < ARRAY_SIZE(port_dev) && port_dev[p] != NULL && port_dev[p] != dev)
+		{
+			p++;
+		}
+		bool raw;
+
+		if(p < ARRAY_SIZE(port_dev))
+		{
+			if(port_dev[p] == NULL)
+			{
+				port_dev[p] = dev;
+				port_ok[p] = gpio_port_get(dev, &port_val[p]) == 0;
+			}
+			raw = port_ok[p] && (port_val[p] & BIT(buttons[i].gpio.pin)) != 0U;
+		}
+		else
+		{
+			raw = gpio_pin_get_dt(&buttons[i].gpio) > 0; /* more ports than expected */
+		}
 
 		if(CONFIG_IBEX_BUTTON_DEBOUNCE_MS == 0)
 		{
@@ -225,11 +253,16 @@ void hardware_read_report(struct controller_report *report)
 {
 	memset(report, 0, sizeof(*report));
 
+	HWT_T(hwt_h);
 	report->buttons = hardware_read_buttons();
+	HWT_ACC_NEXT(HWT_ACC_BUTTONS, hwt_h);
+	HWT_SEG(HWT_SEG_BUTTONS);
 
 	int err = imu_read_report(report);
 
+	HWT_SEG(HWT_SEG_IMU);
 	haptics_gyro_update(report->gyro_x, report->gyro_y, report->gyro_z);
+	HWT_SEG(HWT_SEG_HAPTICS);
 	if(err && imu_scan_error_logs < 8)
 	{
 		imu_scan_error_logs++;
@@ -239,16 +272,20 @@ void hardware_read_report(struct controller_report *report)
 #if CONFIG_IBEX_IMU_DEBUG_IN_QUAT
 	uint32_t scan_t0 = k_cycle_get_32();
 #endif
+	HWT_ACC_NEXT(HWT_ACC_N, hwt_h); /* restart the clock (slot out of range: not counted) */
 #if CONFIG_IBEX_ANALOG_INPUTS
 	if(analog_read_report(report) != 0)
 	{
 		LOG_WRN("Ibex analog scan failed");
 	}
 #endif
+	HWT_ACC(HWT_ACC_ANALOG, hwt_h);
 
+	HWT_SEG(HWT_SEG_ANALOG);
 #if CONFIG_IBEX_OLYMPUS
 	olympus_read_report(report);
 #endif
+	HWT_SEG(HWT_SEG_OLYMPUS);
 #if CONFIG_IBEX_IMU_DEBUG_IN_QUAT
 	imu_debug_note_scan_us(k_cyc_to_us_floor32(k_cycle_get_32() - scan_t0));
 #endif
