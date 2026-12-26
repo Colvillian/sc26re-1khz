@@ -19,6 +19,7 @@
 #include "haptics.h"
 #include "lizard.h"
 #include "sdl/controller_structs.h"
+#include "olympus.h"
 #include "triton_state_report.h"
 #include "valve_feature.h"
 #include "valve_hid_report_map.h"
@@ -818,8 +819,11 @@ static ssize_t write_report_impl(struct bt_conn *conn, const struct bt_gatt_attr
 
 		LOG_DBG("direct feature request: opcode 0x%02x, length %u", request[0], len);
 		LOG_HEXDUMP_DBG(request, MIN(len, 40), "feature request");
-		valve_feature_respond(VALVE_FEATURE_LINK_BLE, buf, len, feature_01.data,
-		                      sizeof(feature_01.data));
+		if(!valve_feature_take_heartbeat(buf, len))
+		{
+			valve_feature_respond(VALVE_FEATURE_LINK_BLE, buf, len, feature_01.data,
+			                      sizeof(feature_01.data));
+		}
 		return len;
 	}
 
@@ -2665,6 +2669,7 @@ static void fill_state_report(struct valve_report *state, const struct controlle
 {
 	triton_state_report_pack_body(state->data, state->size, input_sequence++, report,
 	                              triton_state_report_timestamp_us());
+	olympus_even_body(state->data, report->pad_frame_us, (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()));
 }
 
 int transport_ble_send(const struct controller_report *report)

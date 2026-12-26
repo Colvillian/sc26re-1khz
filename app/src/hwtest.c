@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Hardware test of the remapper: see hwtest.h. Also built into the simulator. */
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -8,6 +9,10 @@
 
 #include "hwtest.h"
 #include "remap.h"
+#ifndef SC26RE_SIM
+#include "haptics.h"
+#include "lizard.h"
+#endif
 
 #ifndef CONFIG_IBEX_BUILD_TIMESTAMP
 #define CONFIG_IBEX_BUILD_TIMESTAMP 0 /* the simulator */
@@ -232,6 +237,10 @@ void hwtest_buffer_lost(void)
 	hb = NULL;
 }
 
+#ifndef SC26RE_SIM
+static int8_t route_result;
+#endif
+
 int hwtest_set(const uint8_t *v, size_t len)
 {
 	if(len < 1U)
@@ -295,6 +304,18 @@ int hwtest_set(const uint8_t *v, size_t len)
 		}
 		read_off = sys_get_le16(&v[1]);
 		return 0;
+#ifndef SC26RE_SIM
+	case 5: /* v51.23: where a haptic command would play: state, side, 1 = a rotational-level tick */
+		if(len < 4U)
+		{
+			return -EINVAL;
+		}
+		route_result = (int8_t)haptics_hwtest_route(v[1], v[2], v[3] != 0U);
+		return 0;
+	case 6: /* v51.23: as if a new link to the PC came up: the key and button state goes out again */
+		lizard_transport_reset();
+		return 0;
+#endif
 	default:
 		return -EINVAL;
 	}
@@ -343,10 +364,246 @@ uint32_t hwtest_dwt(void)
 uint32_t hwtest_dwt(void) { return 0; }
 #endif
 
-bool hwtest_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
+#ifdef CONFIG_IBEX_HWTEST_PERF
+/* the report loop by stage: running sums since power-on (a repeated read does not lose a window)
+ * and the longest stage since the last read of sc26re/perf3m */
+static uint64_t seg_cyc[HWT_SEG_N];
+static uint32_t seg_max[HWT_SEG_N], seg_passes, seg_sent, seg_last;
+
+void hwtest_seg(int i)
 {
 #ifndef SC26RE_SIM
+	uint32_t now = k_cycle_get_32(), d = now - seg_last;
+
+	seg_last = now;
+	if(i == HWT_SEG_TAIL)
+	{
+		seg_passes++;
+	}
+	if(i == HWT_SEG_SEND)
+	{
+		seg_sent++;
+	}
+	if(i >= 0 && i < HWT_SEG_N && d < 0x40000000U)
+	{
+		seg_cyc[i] += d;
+		seg_max[i] = MAX(seg_max[i], d);
+	}
+#else
+	ARG_UNUSED(i);
 #endif
+}
+
+#if !defined(SC26RE_SIM)
+/* sampling profiler (hwtest builds): every ~1.013 ms (off the 1 ms loops' phase) the program
+ * counter of the interrupted thread, from its exception frame on the process stack */
+#include <cmsis_core.h>
+#define PROF_N 32
+static uint32_t prof_pc[PROF_N];
+static volatile uint16_t prof_n;
+static volatile bool prof_on;
+
+static void prof_tick(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	if(prof_on && prof_n < PROF_N)
+	{
+		const uint32_t *psp = (const uint32_t *)__get_PSP();
+
+		prof_pc[prof_n++] = psp != NULL ? psp[6] : 0U;
+	}
+}
+static K_TIMER_DEFINE(prof_timer, prof_tick, NULL);
+#endif
+
+static uint32_t acc_cyc[HWT_ACC_N], acc_cnt[HWT_ACC_N];
+
+void hwtest_acc(int slot, uint32_t cycles)
+{
+	if(slot >= 0 && slot < HWT_ACC_N)
+	{
+		acc_cyc[slot] += cycles; /* wraps: the page takes differences */
+		acc_cnt[slot]++;
+	}
+}
+
+static uint32_t tp_frames;
+static uint64_t tp_read_cyc, tp_proc_cyc;
+
+void hwtest_tp(uint32_t read_cyc, uint32_t proc_cyc)
+{
+	tp_frames++;
+	tp_read_cyc += read_cyc;
+	tp_proc_cyc += proc_cyc;
+}
+
+static struct
+{
+	const char *name;
+	struct k_thread *t;
+} hwt_threads[14];
+static int hwt_thread_n;
+
+void hwtest_thread(const char *name, struct k_thread *t)
+{
+	if(hwt_thread_n < (int)ARRAY_SIZE(hwt_threads))
+	{
+		hwt_threads[hwt_thread_n].name = name;
+		hwt_threads[hwt_thread_n].t = t;
+		hwt_thread_n++;
+	}
+}
+
+#endif /* CONFIG_IBEX_HWTEST_PERF */
+
+bool hwtest_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
+{
+#ifdef CONFIG_IBEX_HWTEST_PERF
+#if !defined(SC26RE_SIM)
+	if(strcmp(path, "sc26re/prof/start") == 0 && capacity >= 2)
+	{
+		/* a new window of PROF_N samples; the timer runs from the first start on */
+		static bool started;
+
+		prof_on = false;
+		prof_n = 0;
+		if(!started)
+		{
+			k_timer_start(&prof_timer, K_USEC(1013), K_USEC(1013));
+			started = true;
+		}
+		prof_on = true;
+		sys_put_le16(PROF_N, &buf[0]);
+		*len = 2;
+		return true;
+	}
+	if(strncmp(path, "sc26re/prof/", 12) == 0 && capacity >= 2 + 4 * 13)
+	{
+		/* chunk k: samples taken so far (le16), then 13 program counters from k * 13 */
+		int k = atoi(path + 12);
+		uint16_t n = prof_n;
+
+		sys_put_le16(n, &buf[0]);
+		for(int i = 0; i < 13; ++i)
+		{
+			int at = k * 13 + i;
+
+			sys_put_le32(at < n ? prof_pc[at] : 0U, &buf[2 + 4 * i]);
+		}
+		*len = 2 + 4 * 13;
+		return true;
+	}
+#endif
+	if(strncmp(path, "sc26re/hwacc/", 13) == 0 && capacity >= 56)
+	{
+		/* page p: slots 7p..7p+6, each DWT cycles then calls (le32, wrap), since power-on */
+		int pg = atoi(path + 13);
+
+		memset(buf, 0, 56);
+		for(int i = 0; i < 7; ++i)
+		{
+			int sl = pg * 7 + i;
+
+			if(sl < HWT_ACC_N)
+			{
+				sys_put_le32(acc_cyc[sl], &buf[8 * i]);
+				sys_put_le32(acc_cnt[sl], &buf[8 * i + 4]);
+			}
+		}
+		*len = 56;
+		return true;
+	}
+	if(strcmp(path, "sc26re/tptime") == 0 && capacity >= 20)
+	{
+		/* trackpad frames processed, then the I2C read and the processing in DWT cycles
+		 * (le64 each), since power-on */
+		sys_put_le32(tp_frames, &buf[0]);
+		sys_put_le64(tp_read_cyc, &buf[4]);
+		sys_put_le64(tp_proc_cyc, &buf[12]);
+		*len = 20;
+		return true;
+	}
+#if !defined(SC26RE_SIM) && defined(CONFIG_THREAD_RUNTIME_STATS)
+	if(strncmp(path, "sc26re/tusage/", 14) == 0 && capacity >= 20)
+	{
+		/* n < 90: the n-th registered thread; 90 main, 91 system work queue; 99 all threads and
+		 * idle. Cycles run (le64), then the name (8 bytes) or for 99 the idle cycles (le64) */
+		int want = atoi(path + 14);
+		k_thread_runtime_stats_t st;
+		struct k_thread *t = NULL;
+		const char *name = "";
+
+		memset(buf, 0, 20);
+		if(want == 99)
+		{
+			if(k_thread_runtime_stats_all_get(&st) == 0)
+			{
+				sys_put_le64(st.execution_cycles, &buf[0]);
+#ifdef CONFIG_SCHED_THREAD_USAGE_ALL
+				sys_put_le64(st.idle_cycles, &buf[8]);
+#endif
+				*len = 20;
+			}
+			else
+			{
+				*len = 0;
+			}
+			return true;
+		}
+		if(want == 90)
+		{
+			extern struct k_thread z_main_thread;
+
+			t = &z_main_thread;
+			name = "main";
+		}
+		else if(want == 91)
+		{
+			t = &k_sys_work_q.thread;
+			name = "sysworkq";
+		}
+		else if(want >= 0 && want < hwt_thread_n)
+		{
+			t = hwt_threads[want].t;
+			name = hwt_threads[want].name;
+		}
+		if(t == NULL || k_thread_runtime_stats_get(t, &st) != 0)
+		{
+			*len = 0;
+			return true;
+		}
+		sys_put_le64(st.execution_cycles, &buf[0]);
+		strncpy((char *)&buf[8], name, 8);
+		*len = 20;
+		return true;
+	}
+#endif
+#ifndef SC26RE_SIM
+	if(strcmp(path, "sc26re/perf3") == 0 && capacity >= 4 + 4 * HWT_SEG_N)
+	{
+		/* passes, then each stage's total in us since power-on (le32, wraps) */
+		sys_put_le32(seg_passes, &buf[0]);
+		for(int i = 0; i < HWT_SEG_N; ++i)
+		{
+			sys_put_le32((uint32_t)k_cyc_to_us_floor64(seg_cyc[i]), &buf[4 + 4 * i]);
+		}
+		*len = 4 + 4 * HWT_SEG_N;
+		return true;
+	}
+	if(strcmp(path, "sc26re/perf3m") == 0 && capacity >= 4 + 2 * HWT_SEG_N)
+	{
+		/* reports handed to the links (le32, since power-on), each stage's longest in us since the last read */
+		sys_put_le32(seg_sent, &buf[0]);
+		for(int i = 0; i < HWT_SEG_N; ++i)
+		{
+			sys_put_le16((uint16_t)MIN(k_cyc_to_us_floor32(seg_max[i]), 0xFFFFU), &buf[4 + 2 * i]);
+			seg_max[i] = 0;
+		}
+		*len = 4 + 2 * HWT_SEG_N;
+		return true;
+	}
+#endif
+#endif /* CONFIG_IBEX_HWTEST_PERF */
 #ifndef SC26RE_SIM
 	if(strcmp(path, "sc26re/perf2") == 0 && capacity >= 48)
 	{
@@ -398,10 +655,22 @@ bool hwtest_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
 	{
 		/* which build this is (the page cannot tell test builds apart otherwise) */
 		sys_put_le32((uint32_t)CONFIG_IBEX_BUILD_TIMESTAMP, &buf[0]);
+#ifdef SC26RE_SIM
 		buf[4] = 4; /* hardware test version */
+#else
+		buf[4] = 5; /* 5: haptic routing and new link checks (sc26re/hwt 5, 6; hwt_route) */
+#endif
 		*len = 5;
 		return true;
 	}
+#ifndef SC26RE_SIM
+	if(strcmp(path, "sc26re/hwt_route") == 0 && capacity >= 1)
+	{
+		buf[0] = (uint8_t)route_result;
+		*len = 1;
+		return true;
+	}
+#endif
 	if(strcmp(path, "sc26re/hwt_log") == 0 && capacity >= 2U + HWT_ENTRY_SIZE)
 	{
 		/* one entry per read, after its index: a read the page repeats (reply lost) shows up

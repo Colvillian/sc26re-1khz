@@ -691,12 +691,14 @@ def _():
 @case("pad_scroll_wheel_cw", "LP circle scroll clockwise: q", tol_ms=40)
 def _():
     p = Profile(); p.analog(2, SCROLL, speed=30); p.bind("LP_CW", key("q")); p.bind("LP_CCW", key("e"))
+    p.pad_move(0, 1)  # v51.23: a finger haptic and a key edge in the same ms came in either order
     def o(l, P): need(taps(l, "q") >= 8 and taps(l, "e") == 0, "a turn clockwise: q %d, e %d" % (taps(l, "q"), taps(l, "e")), P)
     return p, [N(50)] + ring_points(0, 25000, 90, -270, 16, 25) + [N(500)], o
 
 @case("pad_scroll_wheel_ccw", "RP circle scroll counter-clockwise: e", tol_ms=40)
 def _():
     p = Profile(); p.analog(3, SCROLL, speed=30); p.bind("RP_CW", key("q")); p.bind("RP_CCW", key("e"))
+    p.pad_move(1, 1)  # v51.23: a finger haptic and a key edge in the same ms came in either order
     def o(l, P): need(taps(l, "e") >= 8 and taps(l, "q") == 0, "a turn counter-clockwise: e %d, q %d" % (taps(l, "e"), taps(l, "q")), P)
     return p, [N(50)] + ring_points(1, 25000, 90, 450, 16, 25) + [N(500)], o
 
@@ -979,11 +981,14 @@ def _():
 @case("pad_mouse_joystick", "RP mouse joystick: the finger's speed is the right stick, resting = centred (v51 test 62)", snap=True)
 def _():
     p = Profile(); p.analog(3, MOUSEJOY, speed=100)
-    st = [N(50), pad(1, 20000, 0, 40)] + [pad(1, 20000 - i * 1200, 0, 5) for i in range(1, 21)] + [pad(1, -4000, 0, 80), N(80)]
+    # 24000 units in 100 ms is 4x full deflection: the stick stays at full until the swipe is spent
+    # (v51.22: stick travel = finger travel, so a fast swipe turns as far as a slow one)
+    st = [N(50), pad(1, 20000, 0, 40)] + [pad(1, 20000 - i * 1200, 0, 5) for i in range(1, 21)] + [pad(1, -4000, 0, 150), pad(1, -4000, 0, 450), N(80)]
     def o(l, P):
         need(abs(l[1]["rsx"]) < 3000, "finger resting: centred (rsx %d)" % l[1]["rsx"], P)
         need(min(e["rsx"] for e in l[5:22]) < -10000, "finger moving left: stick left (min rsx %d)" % min(e["rsx"] for e in l[5:22]), P)
-        need(abs(l[-2]["rsx"]) < 3000, "finger stopped: centred again (rsx %d)" % l[-2]["rsx"], P)
+        need(l[22]["rsx"] < -20000, "finger stopped 150 ms after a fast swipe: the stick still spends it (rsx %d)" % l[22]["rsx"], P)
+        need(abs(l[-2]["rsx"]) < 3000, "swipe spent: centred again (rsx %d)" % l[-2]["rsx"], P)
     return p, st, o
 
 @case("pad_xstick", "RP to the Xbox right stick (Steam pad stick without the Xbox output)", snap=True)
@@ -1205,6 +1210,7 @@ _sweep("set_stick_scroll_speed", "RS scroll speed %s notches/s", (1, 10, 50), _s
 
 def _wheel_step(v):
     p = Profile(); p.analog(2, SCROLL, speed=v); p.bind("LP_CW", key("q"))
+    p.pad_move(0, 1)  # v51.23: as in pad_scroll_wheel_cw
     turn = min(330, 10 * v)
     def o(l, P):
         exp = turn / v; n = taps(l, "q")
@@ -1425,6 +1431,7 @@ def _():
     p = Profile()
     p.analog(2, SWIPE, dz_in=3000, haptic=1); p.bind("LP_RIGHT", key("d"))
     p.analog(3, SINGLE, haptic=2 | 3 << 2); p.bind("RP_CENTER", key("c"))
+    p.pad_move(0, 1); p.pad_move(1, 1)  # v51.23: finger haptics off, only the mode haptics count here
     def o(l, P):
         need(_hap(l, 250) - _hap(l, 40) == 1, "one swipe", P)
         need(_hap(l, 800) - _hap(l, 250) == 2, "two presses of the single button", P)
@@ -1432,6 +1439,20 @@ def _():
     return p, [N(50), pad(0, -15000, 0, 20), pad(0, -5000, 0, 10), pad(0, 5000, 0, 10), pad(0, 15000, 0, 60), N(150),
                pad(1, 0, 0, 100), N(100), pad(1, 0, 0, 100), N(150)], o
 
+
+@case("hap_pad_move", "v51.23 finger haptics: right pad joystick (default medium): dead zone exit, travel ticks, edge; left pad mouse with them off")
+def _():
+    p = Profile()
+    p.analog(3, JOYSTICK, dz_in=2000); p.analog(2, MOUSE, speed=2000); p.pad_move(0, 1)
+    drag = [pad(1, x, 0, 20) for x in range(12000, 30001, 3000)]
+    def o(l, P):
+        need(_hap(l, 140) - _hap(l, 40) == 1, "leaving the dead zone: one", P)
+        need(_hap(l, 275) - _hap(l, 140) == 3, "dragging 20000 across: three ticks (%d)" % (_hap(l, 275) - _hap(l, 140)), P)
+        need(_hap(l, 400) - _hap(l, 275) == 1, "reaching the edge: one", P)
+        need(_hap(l, 900) == _hap(l, 400), "left pad with finger haptics off: none", P)
+        need(any(e["dx"] for e in l), "the left pad still moves the mouse", P)
+    return p, [N(40), pad(1, 0, 0, 50), pad(1, 10000, 0, 50)] + drag + [pad(1, 32000, 0, 60), pad(1, 32000, 0, 40), N(100)] + \
+           [pad(0, x, 0, 20) for x in range(-20000, 20001, 4000)] + [N(150)], o
 
 # real Steam Input layouts (hwt_vdf.py)
 sys.modules.setdefault("hwt", sys.modules[__name__])
@@ -1465,6 +1486,12 @@ def main():
         for c in cases: c["sim"] = sim_run(c)["log"]
         doc = dict(version=2, slot=SLOT, cfg=cfg_names(), cases=cases)
         path = os.path.join(HERE, "../../web/hwtests.json")
+        # the Steam layout cases need the .vdf files (hwt_vdf.py): without a file its cases stay as
+        # exported before, with the log of today's simulator
+        have = {c["name"] for c in cases}
+        for c in json.load(open(path))["cases"] if os.path.exists(path) else []:
+            if c["name"].startswith("vdf_") and c["name"] not in have:
+                c["sim"] = sim_run(c)["log"]; cases.append(c)
         json.dump(doc, open(path, "w"), separators=(",", ":"))
         print("wrote %s: %d cases" % (path, len(cases)))
     elif cmd == "self":

@@ -3,8 +3,8 @@ import ctypes, os, struct
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RFIELDS = ["buttons", "tl", "tr", "lsx", "lsy", "rsx", "rsy", "lpx", "lpy", "lpp", "rpx", "rpy", "rpp",
-           "ax", "ay", "az", "gx", "gy", "gz", "qw", "qx", "qy", "qz", "ts"]
-RFMT = "<Ihhhhhhhh" + "H" + "hh" + "H" + "hhhhhhhhhh" + "I"
+           "ax", "ay", "az", "gx", "gy", "gz", "qw", "qx", "qy", "qz", "ts", "pf"]
+RFMT = "<Ihhhhhhhh" + "H" + "hh" + "H" + "hhhhhhhhhh" + "II"
 RSIZE = struct.calcsize(RFMT)
 
 BTN = dict(A=0, B=1, X=2, Y=3, QAM=4, R3=5, MENU=6, R4=7, R5=8, RB=9, DDOWN=10, DRIGHT=11, DLEFT=12, DUP=13,
@@ -127,6 +127,8 @@ class Profile:
     def trig_hap(self, side, level, where=0): self.b[self.TRIG_HAP + side] = level | where << 2
     def gyro_hap(self, level, where=0): self.b[self.GYRO_HAP] = level | where << 2
     def dpad_hap(self, level, where=0, shifted=False): self.b[self.DPAD_HAP + (1 if shifted else 0)] = level | where << 2
+    # v51.23: trackpad movement haptics, side 0 left / 1 right: 0 default (medium), 1 off, 2 weak, 3 medium, 4 strong
+    def pad_move(self, side, v): self.b[self.DPAD_HAP + 2 + side] = v
 
     def anx(self, i, scale_x=0, scale_y=0, edge_spin=0, slices=0, flags=0, region=(0, 0, 0, 0), flick_deg=0):
         # i: 0..3 sticks / pads, 4 + g shift group; flick_deg (v10): flick haptic every so many degrees (5..155)

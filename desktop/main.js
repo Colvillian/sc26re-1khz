@@ -19,7 +19,7 @@ const KEY_ARRANGE = "CommandOrControl+Shift+F10";
 const KEY_SHOW = "CommandOrControl+Shift+F9";
 const LINUX = process.platform === "linux";
 
-let conf = { display: null, shown: true, updates: true, told: {}, fastGpu: true };
+let conf = { display: null, shown: true, updates: true, told: {}, fastGpu: true, densifyHz: 0 };
 try { conf = Object.assign(conf, JSON.parse(fs.readFileSync(CONF, "utf8"))); } catch (e) {}
 const saveConf = () => { try { fs.writeFileSync(CONF, JSON.stringify(conf)); } catch (e) {} };
 
@@ -172,6 +172,10 @@ const UPD_TEST = process.argv.includes("--updates-test");
 const appVer = () => UPD_TEST ? "1.0.0" : app.getVersion();
 /* "v51.2" / "overlay-v1.10.0" -> [51, 2] / [1, 10, 0]; null if it is not a version */
 const verOf = t => { const m = /^(?:overlay-)?v(\d+(?:\.\d+)*)$/.exec(t || ""); return m ? m[1].split(".").map(Number) : null; };
+/* the app's version in a release, as "overlay-v1.7.2": from its own release's tag, or from the name of the
+ * app's Linux files in a firmware release (since v51.23 every firmware release has the app in it) */
+const appTagOf = x => { if (/^overlay-v/.test(x.tag_name)) return x.tag_name;
+  for (const f of x.assets || []) { const m = /^SC26RE-1kHz-Companion-(\d+(?:\.\d+)+)\.(?:deb|AppImage)$/.exec(f.name); if (m) return "overlay-v" + m[1]; } return null; };
 const verCmp = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; };
 function tell(key, title, body, url) {
   /* test mode: once per run, not remembered */
@@ -219,9 +223,9 @@ async function checkUpdates(manual) {
     const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases?per_page=40`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "SC26RE-1kHz-Companion" } });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const list = (await r.json()).filter(x => !x.draft && !x.prerelease);
-    const best = re => list.filter(x => re.test(x.tag_name) && verOf(x.tag_name))
-      .sort((a, b) => verCmp(verOf(b.tag_name), verOf(a.tag_name))).map(x => ({ tag: x.tag_name, url: x.html_url }))[0] || null;
-    upd.app = best(/^overlay-v/); upd.fw = best(/^v\d/); upd.checked = Date.now(); upd.error = "";
+    const best = tagOf => list.map(x => ({ tag: tagOf(x), url: x.html_url })).filter(x => verOf(x.tag))
+      .sort((a, b) => verCmp(verOf(b.tag), verOf(a.tag)))[0] || null;
+    upd.app = best(appTagOf); upd.fw = best(x => /^v\d/.test(x.tag_name) ? x.tag_name : null); upd.checked = Date.now(); upd.error = "";
   } catch (e) { upd.error = e.message; console.warn("update check:", e.message); }
   announce(); buildTray();
   if (manual) {
@@ -258,6 +262,14 @@ function buildTray() {
     ...PAGES.map(([f, label]) => ({ label, click: () => openPage(f) })),
     { label: "Recenter the 3D controller", click: recenter },
     { label: "Show the overlay", type: "checkbox", checked: conf.shown, accelerator: KEY_SHOW, click: toggleShown },
+    { label: "Gyro mouse densify", submenu: [
+      { label: densifyLabel(), enabled: false },
+      { type: "separator" },
+      { label: "Off (the controller's own mouse reports)", type: "radio", checked: !conf.densifyHz, click: () => setDensify(0) },
+      ...DENSIFY_RATES.map(hz => ({ label: `${hz} Hz${hz === 2000 ? " (recommended)" : ""}`, type: "radio", checked: conf.densifyHz === hz, click: () => setDensify(hz) })),
+      { type: "separator" },
+      { label: "Needs firmware v51.22 or newer; the gyro mouse on (Steam + View)", enabled: false },
+    ] },
     { label: "Screen", submenu: displays.map((d, i) => ({ label: `Screen ${i + 1} (${d.size.width} × ${d.size.height})${d.id === screen.getPrimaryDisplay().id ? ", main" : ""}`,
       type: "radio", checked: d.id === cur.id, click: () => { conf.display = d.id; saveConf(); placeOverlay(); } })) },
     ...(batt ? [{ label: batt.text, enabled: false }] : []),
@@ -269,7 +281,8 @@ function buildTray() {
     { type: "separator" },
     { label: "Quit", click: () => app.quit() },
   ]));
-  tray.setToolTip("SC26RE-1kHz Companion" + (editing ? " (arranging)" : "") + (batt ? "\n" + batt.text : ""));
+  tipBase = "SC26RE-1kHz Companion" + (editing ? " (arranging)" : "") + (batt ? "\n" + batt.text : "");
+  updTip();
 }
 
 /* Command line, for a desktop shortcut or a key binding where global hotkeys are not available (Wayland):
@@ -332,6 +345,87 @@ function steamConfigServer() {
   srv.listen(STEAMCFG_PORT, "127.0.0.1");
 }
 
+/*
+ * 1.7: gyro mouse densify. While on, a hidden page tells the controller (firmware v51.22+) that the
+ * Companion runs; the controller then sends the gyro mouse movement inside its pad reports, and the
+ * helper (densify/sc26re-densify) moves the cursor at conf.densifyHz, filling the time between reports
+ * from the last speed (like Steam Input's gyro_prediction). Off, closed or crashed: within 0.6 s the
+ * controller goes back to its own mouse reports.
+ */
+const DENSIFY_RATES = [1000, 2000, 4000];
+let densifyDiag = "", gyroWin = null, densifyProc = null, densifyStat = null, densifyErr = null, densifyIn = null, densifyPeak = [];
+function densifyBin() {
+  const exe = "sc26re-densify" + (process.platform === "win32" ? ".exe" : "");
+  const packed = path.join(process.resourcesPath || "", "densify", exe);
+  return fs.existsSync(packed) ? packed : path.join(__dirname, "densify", "bin", exe);
+}
+function densifyStart() {
+  densifyStop();
+  densifyErr = null; densifyStat = null;
+  try {
+    densifyProc = require("child_process").spawn(densifyBin(), [], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+  } catch (e) { densifyErr = e.message; densifyProc = null; buildTray(); return; }
+  densifyIn = densifyProc.stdin;
+  densifyIn.on("error", () => {});
+  densifyIn.write(`R ${conf.densifyHz}\n`);
+  let buf = "";
+  /* diagnostics on request (environment variable SC26RE_DENSIFY_DIAG=1): every second the helper's
+   * devices, in Downloads/sc26re-densify-diag.txt (new each start, at most 2 MB) */
+  const diagOn = process.env.SC26RE_DENSIFY_DIAG === "1";
+  const diagFile = path.join(app.getPath("downloads"), "sc26re-densify-diag.txt");
+  let diagBlock = [], diagSize = 0;
+  if (diagOn) try { fs.writeFileSync(diagFile, `SC26RE densify diagnostics ${new Date().toISOString()} ${conf.densifyHz} Hz\n`); } catch (e) {}
+  const diagWrite = st => {
+    if (!diagOn) { diagBlock = []; return; }
+    const text = `${new Date().toISOString()} ${st}\n${diagBlock.join("\n")}\n`; diagBlock = [];
+    if (diagSize > 2e6) return; diagSize += text.length;
+    try { fs.appendFileSync(diagFile, text); } catch (e) {}
+  };
+  densifyProc.stdout.on("data", d => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (line.startsWith("dv ")) { diagBlock.push(line); continue; }
+      if (line.startsWith("st ")) diagWrite(line);
+      if (line.startsWith("st ")) { const [, r, m, k, dOpen, dPad, dAct, dMk, dHo, dHf] = line.split(" "); const now = Date.now(); densifyDiag = diagOn && dOpen !== undefined ? `[d${dOpen} p${dPad} a${dAct} m${dMk} h${dHo}/${dHf}]` : "";
+        densifyPeak = densifyPeak.filter(x => now - x.t < 15000); densifyPeak.push({ t: now, m: +m });
+        densifyStat = { r: +r, m: +m, k: +k || 0, peak: Math.max(...densifyPeak.map(x => x.m)) }; updTip(); }
+      else if (line.startsWith("err ")) { densifyErr = line.slice(4); buildTray(); }
+    }
+  });
+  /* only the current helper may report its end: an old one quitting after a restart took the new
+   * session's hidden page down ("the helper stopped" after picking another rate) */
+  const proc = densifyProc;
+  proc.on("exit", () => { if (densifyProc !== proc) return; densifyProc = null; densifyIn = null; if (conf.densifyHz && !densifyErr) densifyErr = "the helper stopped"; closeGyroWin(); buildTray(); });
+  proc.on("error", e => { if (densifyProc !== proc) return; densifyErr = e.message; densifyProc = null; densifyIn = null; closeGyroWin(); buildTray(); });
+  /* 1.7.0: the helper reads the controller itself (Windows HID / hidraw) and sends the heartbeat;
+   * the hidden WebHID page passed only ~280 of ~770 reports a second over the Puck */
+}
+function closeGyroWin() { if (gyroWin) { const w = gyroWin; gyroWin = null; w.destroy(); } }
+function densifyStop() {
+  closeGyroWin();
+  if (densifyProc) { try { densifyIn.write("Q\n"); densifyIn.end(); } catch (e) {} const p = densifyProc; setTimeout(() => { try { p.kill(); } catch (e) {} }, 500); }
+  densifyProc = null; densifyIn = null; densifyStat = null;
+}
+function setDensify(hz) {
+  conf.densifyHz = hz; saveConf();
+  /* another rate: tell the running helper, no restart */
+  if (hz && densifyProc && densifyIn && !densifyErr) { try { densifyIn.write(`R ${hz}\n`); } catch (e) { densifyStart(); } densifyPeak = []; }
+  else if (hz) densifyStart(); else { densifyStop(); densifyErr = null; }
+  buildTray();
+}
+function densifyLabel() {
+  if (!conf.densifyHz) return "Gyro mouse densify: off";
+  if (densifyErr) return "Gyro mouse densify: " + densifyErr;
+  /* short: Windows cuts tray tooltips at 127 characters */
+  if (!densifyStat || !densifyStat.r) return `Densify ${conf.densifyHz}: waiting for the gyro mouse ${densifyDiag}`;
+  /* moves are whole pixels: a slow turn gives fewer moves than the rate; the peak shows what fast turns reach */
+  return `Densify: ${densifyStat.r} rep/s, ${densifyStat.k} steps/s, ${densifyStat.m} moves/s (peak ${densifyStat.peak}) ${densifyDiag}`;
+}
+let tipBase = "";
+function updTip() { if (tray) tray.setToolTip(tipBase + (conf.densifyHz ? "\n" + densifyLabel() : "")); }
+
 app.whenReady().then(() => {
   protocol.handle("app", req => {
     const p = decodeURIComponent(new URL(req.url).pathname), file = path.normalize(path.join(WEB, p));
@@ -362,6 +456,8 @@ app.whenReady().then(() => {
   });
   steamConfigServer();
   ipcMain.on("arrange", () => toggleArrange());
+  ipcMain.on("gyroSample", (e, x, y, t) => { if (gyroWin && e.sender === gyroWin.webContents && densifyIn) densifyIn.write(`S ${x | 0} ${y | 0} ${t >>> 0}\n`); });
+  ipcMain.on("gyroStop", e => { if (gyroWin && e.sender === gyroWin.webContents && densifyIn) densifyIn.write("X\n"); });
   ipcMain.on("battery", (e, info) => {
     const b = info && typeof info.text === "string" ? { pct: +info.pct || 0, text: info.text.slice(0, 120), charging: !!info.charging } : null;
     /* low battery: once per discharge, below 15 % */
@@ -386,6 +482,7 @@ app.whenReady().then(() => {
   ipcMain.on("edit", (e, on) => { if (overlay && e.sender === overlay.webContents) setEditing(on); });
 
   makeOverlay();
+  if (conf.densifyHz) densifyStart();
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "tray.png")));
   tray.on("click", toggleArrange);
   tray.on("balloon-click", () => { if (balloonUrl) shell.openExternal(balloonUrl); });
@@ -404,4 +501,4 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", e => { /* the tray keeps it running */ });
-app.on("will-quit", () => globalShortcut.unregisterAll());
+app.on("will-quit", () => { globalShortcut.unregisterAll(); densifyStop(); });

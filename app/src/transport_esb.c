@@ -14,10 +14,12 @@
 #include "lizard.h"
 #include "sdl/controller_constants.h"
 #include "sdl/controller_structs.h"
+#include "olympus.h"
 #include "triton_state_report.h"
 #include "valve_feature.h"
 #include "valve_identity.h"
 #include "valve_settings.h"
+#include "hwtest.h"
 
 LOG_MODULE_REGISTER(transport_esb);
 
@@ -163,6 +165,7 @@ static uint8_t rejected_host_frame_logs_remaining = 8;
 static uint8_t unknown_host_opcode_logs_remaining = 8;
 
 static void queue_latest_input(void);
+static int queue_input_report(uint8_t report_id, const uint8_t *data, size_t len);
 static void feature_response_fallback_work_handler(struct k_work *work);
 static void bond_change_work_handler(struct k_work *work);
 static void channel_scan_work_handler(struct k_work *work);
@@ -480,6 +483,7 @@ uint16_t transport_esb_xinput_sent(void)
 
 static void queue_latest_input(void)
 {
+	HWT_T(hwt_q);
 	struct valve_esb_payload payload;
 	k_spinlock_key_t key;
 	size_t feature_len;
@@ -608,6 +612,7 @@ static void queue_latest_input(void)
 		fill.length += latest_input_42.length - 1;
 	}
 	k_spin_unlock(&latest_input_lock, key);
+	HWT_ACC(HWT_ACC_ESB_QUEUE, hwt_q);
 	if(fill.length != 0U && atomic_get(&session_connected) != 0 && atomic_get(&bond_change_pending) == 0)
 	{
 		valve_esb_backend_set_fill_payload(&fill);
@@ -1131,6 +1136,11 @@ static bool handle_host_poll(const struct valve_esb_payload *payload)
 			{
 				ssize_t n;
 
+				if(valve_feature_take_heartbeat(body, body_len))
+				{
+					stage_write_result(0); /* the Puck waits for the write; the pending reply stays */
+					break;
+				}
 				deferred_feature_response_valid = false;
 				n = valve_feature_respond(VALVE_FEATURE_LINK_ESB, body, body_len,
 				                          esb_feature_response, sizeof(esb_feature_response));
@@ -1450,6 +1460,33 @@ void transport_esb_deactivate(void)
 	atomic_clear(&bond_change_pending);
 }
 
+void transport_esb_release_inputs(void)
+{
+	static const uint8_t up[ESB_REPORT_41_BODY_SIZE];
+	bool keys = false, buttons = false;
+
+	/* the main loop already sends over USB: this thread drains the queue. Reports still waiting go
+	 * first, in order. Ends at once without a session, and after 40 ms if the Puck stopped answering. */
+	for(int ms = 0; ms < 40 && atomic_get(&session_connected) != 0; ++ms)
+	{
+		if(!keys)
+		{
+			keys = queue_input_report(ESB_REPORT_41_ID, up, ESB_REPORT_41_BODY_SIZE) == 0;
+		}
+		if(keys && !buttons)
+		{
+			buttons = queue_input_report(ESB_REPORT_40_ID, up, ESB_REPORT_40_BODY_SIZE) == 0;
+		}
+		if(keys && buttons && transport_esb_input_queued() == 0 && valve_esb_backend_fixed_pending() == 0U)
+		{
+			k_msleep(3); /* the Puck's USB polls of the last two */
+			return;
+		}
+		queue_latest_input();
+		k_msleep(1);
+	}
+}
+
 static void build_input_payload(struct valve_esb_payload *payload, uint8_t report_id,
                                 uint8_t report_size, uint8_t sequence,
                                 const struct controller_report *report)
@@ -1468,10 +1505,13 @@ static void build_input_payload(struct valve_esb_payload *payload, uint8_t repor
 	input_report[0] = report_id;
 	triton_state_report_pack_body(&input_report[1], report_size - 1, sequence, report,
 	                              triton_state_report_timestamp_us());
+	olympus_even_body(&input_report[1], report->pad_frame_us,
+	                  (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()));
 }
 
 int transport_esb_send(const struct controller_report *report)
 {
+	HWT_T(hwt_s);
 	struct valve_esb_payload input_42;
 	k_spinlock_key_t key;
 	uint8_t sequence;
@@ -1523,6 +1563,7 @@ int transport_esb_send(const struct controller_report *report)
 	/* As in OFW, a full-state report builds one F1 and then drains reports
 	 * queued by lizard processing of the preceding input sample. */
 	queue_latest_input();
+	HWT_ACC(HWT_ACC_ESB_SEND, hwt_s);
 
 	return 0;
 }

@@ -177,10 +177,10 @@
   <div class="panel">
     <h2>Flash firmware (USB cable)</h2>
     <p class="note" style="color:#ffcf6b;font-weight:600">⚠ Close Steam completely before flashing (tray icon → Exit). While Steam is running it talks to the controller at the same time and the flasher will not start.</p>
-    <p class="note">Flashes a <code>.fw</code> file over the cable, like Ibex Web Utilities, but it <b>keeps your settings</b>: before flashing it saves the controller's sc26re storage (pairings, calibrations, Live settings) and writes it back afterwards. Flashing wipes that storage, which is why Steam asked to pair with the Puck again after every update. Close Steam, connect the controller <b>by cable</b> above, pick the file and press Flash. Chrome / Edge / Brave on desktop (WebHID + Web Serial).</p>
+    <p class="note">Flashes a <code>.fw</code> file over the cable, like Ibex Web Utilities. <b>Flashing wipes the controller's sc26re storage</b> (pairings, calibrations, Live settings, remapper profiles), so the new firmware starts clean: pair with the Puck and Bluetooth again afterwards. To carry it all over, tick <b>keep settings</b>: it is saved before flashing and written back afterwards. If something misbehaves after an update with it ticked, flash again without it. Close Steam, connect the controller <b>by cable</b> above, pick the file and press Flash. Chrome / Edge / Brave on desktop (WebHID + Web Serial).</p>
     <div class="bar" style="flex-wrap:wrap;gap:10px">
       <input type="file" id="fwFile" accept=".fw">
-      <label class="note"><input type="checkbox" id="fwKeep" checked> keep settings (backup + restore)</label>
+      <label class="note"><input type="checkbox" id="fwKeep"> keep settings (backup + restore)</label>
       <button class="primary" id="fwFlash">Flash</button>
       <button id="fwPort" style="display:none">Select bootloader port…</button>
     </div>
@@ -192,7 +192,7 @@
     </div>
     <div class="cbar" style="margin-top:10px"><b id="fwBar" style="width:0%"></b></div>
     <p class="note" id="fwStatus"></p>
-    <p class="note">If the controller is still running stock firmware (or sc26re older than v15), there is nothing to save; it flashes anyway. A copy of the saved storage is also downloaded as a file, just in case. If anything goes wrong mid-way the bootloader stays active: run Flash again with the same file (the bootloader port can be selected directly). If the page loses the controller after flashing, press <b>Restore settings</b> (it uses the backup from this session, or pick the downloaded <code>sc26re-settings-backup-….bin</code>); it asks for the controller if needed.</p>
+    <p class="note">If the controller is still running stock firmware (or sc26re older than v15), there is nothing to save; it flashes anyway. With <b>keep settings</b> ticked, a copy of the saved storage is also downloaded as a file, just in case. If anything goes wrong mid-way the bootloader stays active: run Flash again with the same file (the bootloader port can be selected directly). If the page loses the controller after flashing, press <b>Restore settings</b> (it uses the backup from this session, or pick the downloaded <code>sc26re-settings-backup-….bin</code>); it asks for the controller if needed.</p>
   </div>
 
   <div class="panel">
@@ -206,7 +206,7 @@
 
   <div class="panel" id="imuBoot">
     <h2>Gyro on from power-on (for adapters, e.g. Brook)</h2>
-    <p class="note">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash with “keep settings” unticked that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller (as Valve's firmware does), with the gyro settings Steam uses (the sensor's still threshold 0: with the factory 100 a slow turn is taken for drift and the aim pulls back): it starts with the gyro on from then on, also after power-off. <b>Turn off</b> stores “off” again (the gyro waits for the host); the threshold stays 0.</p>
+    <p class="note">Valve's firmware remembers the gyro mode Steam set last and starts with the gyro on; adapters such as the Brook Wingman read the gyro but never switch it on. After a flash without “keep settings” that memory is gone and the gyro stays off on the adapter. <b>Turn on</b> stores the gyro mode in the controller (as Valve's firmware does), with the gyro settings Steam uses (the sensor's still threshold 0: with the factory 100 a slow turn is taken for drift and the aim pulls back): it starts with the gyro on from then on, also after power-off. <b>Turn off</b> stores “off” again (the gyro waits for the host); the threshold stays 0.</p>
     <div class="row"><button class="primary" id="imuBootOn">Turn on</button><button id="imuBootOff">Turn off</button><span class="note" id="imuBootSt"></span></div>
     <p class="note"><b>Stock IMU</b> runs the motion sensor as Valve's firmware does: gyro and accelerometer at 250 Hz, the controller's orientation at 240 Hz, 250 reports/s, without this firmware's gyro extras (1 kHz reads, filters, dead bands, gyro range, automatic calibration; the gyro mouse does not work). For adapters that pull the aim back or misbehave with the 1 kHz data. Takes effect after the controller is switched off and on again.</p>
     <div class="row"><label><input type="checkbox" id="imuStock"> Stock IMU (as Valve's firmware)</label><span class="note" id="imuStockSt"></span></div>
@@ -878,7 +878,7 @@ $("#fwFlash").onclick=async(ev)=>{
     }
     if(busy===null) busy=foreignRecent(); /* firmware older than v46: only the meter's own evidence */
     if(busy && !force) throw new Error("Steam (or another program) is talking to the controller. Close Steam completely (tray icon → Exit), wait a few seconds and press Flash again.");
-    if(!confirm(`Flash ${f.name} (${(fw.payload.length/1024).toFixed(0)} KB)?\nDon't unplug the controller until it says done.`)) return;
+    if(!confirm(`Flash ${f.name} (${(fw.payload.length/1024).toFixed(0)} KB)?\n${$("#fwKeep").checked?"Your settings are saved first and written back afterwards.":"This erases the controller's settings, calibrations, pairings and remapper profiles. To keep them, cancel and tick “keep settings”."}\nDon't unplug the controller until it says done.`)) return;
     let bk=null;
     if($("#fwKeep").checked){
       fwSay("saving settings…");
@@ -975,16 +975,21 @@ const LS=[
  ["band:y","Gyro dead band — Roll","°/s"],
  ["tp_smoothing","Trackpad smoothing","How much the finger position is smoothed (filters jitter). 0 = off: rawest, may shake slightly. 5 = the same as Valve's stock firmware. 10 = smoothest, a little more delay on slow moves. Fast swipes are barely affected at any value. “Steam” ticked = automatic: stock 5"],
  ["tp_rate","Trackpad rate","How often the trackpads are read (milliseconds per reading). 1 = fastest, about 305 readings/s while touched (default of this firmware). 2 = 2 ms. 4 = the same as Valve's stock firmware, 250 readings/s. Faster = slightly lower delay; Steam Input was tuned for 250/s, so if the pads feel different in Steam (sensitivity, sliding/friction), set 4. Takes effect immediately (v51.14+)"],
+ ["tp_even","Even trackpad movement","Steam gets the finger's movement spread evenly over the reports: 1 = on (default), 0 = off. The trackpads are read about 300 times a second but up to 1000 reports go out, so most repeated the old position and the next one jumped; Steam's trackball then rolled too far or jumped when you let go. Costs about 4 ms on trackpad movement only: touches, clicks, the gyro and the remapper's own trackpad modes are not delayed. Does nothing while Stock report rate or Stock IMU is on (v51.25+)"],
  ["tp_click","Trackpad click pressure","How hard you must press a trackpad for a click: 0 … 300, higher = harder press. “Steam” ticked = follows Steam's setting (stock 150)"],
+ ["tp_touch","Trackpad touch sensitivity on the cable","works while the controller is on a cable or charger; on battery Steam's own thresholds always apply · 1 = most sensitive, Steam's own thresholds unchanged · 3 = default, felt closest to a controller on Valve's firmware · 5 = least sensitive. Higher = the finger must touch more firmly, and lifting it counts as let go sooner (v51.25+)"],
  ["tp_noise","Trackpad noise threshold","How strong a touch must be to count: 0 … 4000, higher = ignores lighter or accidental touches (e.g. a hovering finger), lower = reacts to the lightest touch. “Steam” ticked = follows Steam's setting (stock 250)"],
  ["haptic_gain","Haptics volume","dB, −24 … +6"],
+ ["haptic_stock","Stock haptics","1 = Steam's haptics and rumble exactly as Valve's firmware plays them: not moved, not made stronger; the two “haptics on” settings then do not act on them (v51.25+)"],
  ["drop_scream","Drop: scream chance","% per drop"],
  ["drop_meow","Drop: meow chance","% per drop (scream + meow ≤ 100; both 0 = silent)"],
  ["cap:0","Stick touch on (capsense)","raw value at which a thumb counts as a touch; higher = less sensitive (default 720)"],
  ["cap:1","Stick touch off (capsense)","touch ends below this; must be below “on” (default 80 % of on)"],
  ["cap:2","Grip touch on (gripsense)","raw grip value for a touch; release stays a % of it (default 900)"],
  ["led_brightness","LED brightness","%"],
+ ["usb_charge_led","Breathing LED on USB","1 = the green LED breathes while the battery charges on a PC's cable and is steady when full, as Valve's (default), 0 = always steady. A colour set by Steam or a remapper profile never breathes (v51.25+)"],
  ["auto_off","Auto power-off","minutes without input, 0 = never"],
+ ["dock_charge","On a charger while off","0 = starts when the USB port answers like a PC (as Valve's), 1 = only charges until you press Steam: for charging stands on a USB hub. With 1 a cable to the PC does not switch it on either (v51.23+)"],
  ["link_lost_off","Power off when the Puck/BT host is gone","minutes without a wireless connection (PC off, Puck unplugged) before switching off; 0 = never (default 5, v46+)"],
 ];
 const AUTO=-32768;

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/byteorder.h>
@@ -230,6 +231,7 @@ static int64_t out_change_ms = -100000; /* last keyboard / mouse button change s
 static uint8_t mouse_pend;   /* mouse buttons pressed while the link refused reports */
 static uint8_t mouse_sent_buttons; /* buttons in the last mouse report that went out */
 static uint8_t mouse_owed;         /* button releases held back for the radio */
+static atomic_t link_new; /* a link to a PC came up: see remap_transport_reset() */
 static uint8_t kbd_pend[8];  /* keys pressed while the link refused reports (report layout) */
 static uint32_t xbox_buttons;
 static uint8_t xbox_trig[2];   /* Xbox LT / RT from XTRIG actions, 0..255 */
@@ -289,10 +291,6 @@ static float mouse_acc[4]; /* x, y, wheel, hwheel */
 static int16_t pad_prev[2][2];
 static bool pad_prev_valid[2];
 
-bool remap_enabled(void)
-{
-	return sc26re_cfg_get(SC26RE_CFG_REMAP_ON) == 1;
-}
 
 static struct remap_profile *active(void)
 {
@@ -1385,27 +1383,82 @@ static void pad_mouse(int side, const struct remap_analog *an, const struct rema
 /* Steam's mouse joystick: the finger's speed is the stick deflection, so a trackpad turns the
  * camera of a game that only reads a stick the way it turns a mouse camera. Full deflection at
  * 60000 pad units/s at 100 %; a trackball keeps it rolling after the finger leaves, slowed by
- * the friction; the minimum output (.anti_dz) gets past the game's own dead zone */
-static float mj_vel[2][2];  /* deflection, -1..1 */
-static float mj_win[2][3];  /* pad units x, y, seconds since the last speed sample */
+ * the friction; the minimum output (.anti_dz) gets past the game's own dead zone.
+ * v51.22: the finger's movement goes into a store that the stick spends, so the stick travel
+ * always adds up to the finger travel: a swipe faster than full deflection keeps the stick at
+ * full for longer instead of losing the rest (before, a fast swipe turned the camera about half
+ * as far as a slow one). The store drains with a 20 ms time constant, which also smooths the
+ * uneven trackpad scans. */
+#define MJ_TAU_S 0.020f
+static float mj_vel[2][2];   /* deflection, -1..1 */
+static float mj_store[2][2]; /* finger movement not yet spent by the stick, pad units */
 static int16_t mj_prev[2][2];
 static bool mj_prev_valid[2];
+
+/* spend the store at the speed it asks for (store / tau), at most full deflection */
+static void mj_spend(int side, float k, float dt)
+{
+	float dx = k * mj_store[side][0] / MJ_TAU_S, dy = k * mj_store[side][1] / MJ_TAU_S;
+	float m = sqrtf(dx * dx + dy * dy);
+
+	if(m > 1.0f)
+	{
+		dx /= m;
+		dy /= m;
+	}
+	if(dt > 0.0f && k > 0.0f)
+	{
+		for(int i = 0; i < 2; ++i)
+		{
+			float d = i ? dy : dx;
+			float spent = d / k * dt;
+
+			/* never past what is left (a long loop step) */
+			if(fabsf(spent) > fabsf(mj_store[side][i]))
+			{
+				spent = mj_store[side][i];
+			}
+			mj_store[side][i] -= spent;
+		}
+	}
+	mj_vel[side][0] = dx;
+	mj_vel[side][1] = dy;
+}
 
 static void pad_mousejoy(int side, const struct remap_analog *an, const struct remap_anx *ax, bool active, int16_t x,
                          int16_t y, float dt, float out[2])
 {
-	float sens = (an->speed ? (float)an->speed : 100.0f) * 0.01f / 60000.0f;
+	float k = (an->speed ? (float)an->speed : 100.0f) * 0.01f / 60000.0f;
 	float sx = ax_scale(ax->scale_x), sy = ax_scale(ax->scale_y);
 
-	if(!active)
+	if(active)
+	{
+		if(mj_prev_valid[side])
+		{
+			mj_store[side][0] += (float)(x - mj_prev[side][0]) * sx;
+			mj_store[side][1] += (float)(y - mj_prev[side][1]) * sy;
+		}
+		mj_prev[side][0] = x;
+		mj_prev[side][1] = y;
+		mj_prev_valid[side] = true;
+		mj_spend(side, k, dt);
+	}
+	else
 	{
 		mj_prev_valid[side] = false;
-		mj_win[side][0] = mj_win[side][1] = mj_win[side][2] = 0.0f;
-		if((an->flags & REMAP_AF_TRACKBALL) && dt > 0.0f)
+		if(!(an->flags & REMAP_AF_TRACKBALL) &&
+		   fabsf(mj_store[side][0]) + fabsf(mj_store[side][1]) >= 1.0f)
 		{
+			/* the finger left: the stick still spends the rest of the swipe */
+			mj_spend(side, k, dt);
+		}
+		else if((an->flags & REMAP_AF_TRACKBALL) && dt > 0.0f)
+		{
+			/* trackball: rolls on from the last deflection instead */
 			float fr = an->dz_out ? (float)an->dz_out * 0.01f : 2.0f;
 			float keep = MAX(0.0f, 1.0f - fr * dt);
 
+			mj_store[side][0] = mj_store[side][1] = 0.0f;
 			mj_vel[side][0] *= keep;
 			mj_vel[side][1] *= keep;
 			if(fabsf(mj_vel[side][0]) + fabsf(mj_vel[side][1]) < 0.02f)
@@ -1415,34 +1468,9 @@ static void pad_mousejoy(int side, const struct remap_analog *an, const struct r
 		}
 		else
 		{
+			mj_store[side][0] = mj_store[side][1] = 0.0f;
 			mj_vel[side][0] = mj_vel[side][1] = 0.0f;
 		}
-	}
-	else
-	{
-		if(mj_prev_valid[side])
-		{
-			mj_win[side][0] += (float)(x - mj_prev[side][0]);
-			mj_win[side][1] += (float)(y - mj_prev[side][1]);
-			mj_win[side][2] += dt;
-			/* the speed over at least 10 ms (trackpad scans come every ~4 ms, the loop runs faster) */
-			if(mj_win[side][2] >= 0.010f)
-			{
-				float vx = mj_win[side][0] / mj_win[side][2] * sens * sx;
-				float vy = mj_win[side][1] / mj_win[side][2] * sens * sy;
-
-				mj_vel[side][0] = 0.3f * mj_vel[side][0] + 0.7f * CLAMP(vx, -1.0f, 1.0f);
-				mj_vel[side][1] = 0.3f * mj_vel[side][1] + 0.7f * CLAMP(vy, -1.0f, 1.0f);
-				mj_win[side][0] = mj_win[side][1] = mj_win[side][2] = 0.0f;
-			}
-		}
-		else
-		{
-			mj_vel[side][0] = mj_vel[side][1] = 0.0f;
-		}
-		mj_prev[side][0] = x;
-		mj_prev[side][1] = y;
-		mj_prev_valid[side] = true;
 	}
 
 	float vx = mj_vel[side][0], vy = mj_vel[side][1], m = sqrtf(vx * vx + vy * vy);
@@ -1825,6 +1853,14 @@ static void refresh_outputs(void)
 	mouse_refresh = true;
 }
 
+/* v51.23: a new link (Puck session, Bluetooth, USB). The PC may still hold a key from before: a
+ * release the old link took and lost was repeated for 5 s only, so after a longer outage Win, Ctrl,
+ * Alt ... stayed down until the Puck was unplugged. From any thread; the next pass sends the state. */
+void remap_transport_reset(void)
+{
+	atomic_set(&link_new, 1);
+}
+
 /* with the remapper off or an empty profile: make sure the last "released"
  * reports reach the PC even when the radio refused them the first time */
 static void flush_outputs(void)
@@ -1916,6 +1952,95 @@ static float wrap180(float d)
 		d += 360.0f;
 	}
 	return d;
+}
+
+/* v51.23: trackpad movement haptics as in Steam Input (v10.pad_move): a tick every PMOVE_STEP of
+ * finger travel, a stronger one when the finger reaches the edge of the pad (again once it came
+ * back in), one when it leaves the centre dead zone of a mode that has one. Every remapper mode but
+ * "to Steam", which plays Steam's own. */
+#define PMOVE_STEP 6000.0f /* pad units (-32767..32767); the stock lizard mode tick is about as far */
+#define PMOVE_JITTER 1500.0f
+static void pad_move_fb(const struct remap_profile *p, int j, const struct remap_analog *an, bool touched,
+                        int16_t x, int16_t y)
+{
+	static bool was[2], at_edge[2], in_dz[2];
+	static int16_t lx[2], ly[2];
+	static float travel[2];
+	uint8_t v = REMAP_PMOVE_LEVEL(p->v10.pad_move[j]);
+	uint8_t st = v == REMAP_PMOVE_DEFAULT ? 2U : v >= REMAP_PMOVE_WEAK && v <= REMAP_PMOVE_STRONG ? (uint8_t)(v - 1U) : 0U;
+	/* the radial menu's centre is at least 20 % (as the mode itself) */
+	float dz = an->mode == REMAP_ANALOG_RADIAL ? MAX((float)an->dz_in * 0.0001f, 0.2f) : (float)an->dz_in * 0.0001f;
+	bool has_dz = dz > 0.0f && (an->mode == REMAP_ANALOG_JOYSTICK || an->mode == REMAP_ANALOG_XBOX ||
+	                            an->mode == REMAP_ANALOG_DPAD4 || an->mode == REMAP_ANALOG_DPAD8 ||
+	                            an->mode == REMAP_ANALOG_GATES || an->mode == REMAP_ANALOG_RADIAL);
+	float r = hypotf((float)x, (float)y) / 32767.0f;
+
+	if(an->mode == REMAP_ANALOG_PASS)
+	{
+		was[j] = false;
+		return;
+	}
+	haptics_pad_move_owned(j != 0); /* the firmware's own movement ticks stay quiet (also when off) */
+	if(!touched || st == 0U)
+	{
+		was[j] = false;
+		return;
+	}
+	if(!was[j])
+	{
+		was[j] = true;
+		lx[j] = x;
+		ly[j] = y;
+		travel[j] = 0.0f;
+		at_edge[j] = r >= 0.95f;
+		in_dz[j] = r < dz;
+		return;
+	}
+	{
+		/* as the stock lizard mode: only steps of more than PMOVE_JITTER count, so a resting
+		 * finger's noise never adds up to ticks */
+		float d = hypotf((float)x - (float)lx[j], (float)y - (float)ly[j]);
+
+		if(d > PMOVE_JITTER)
+		{
+			travel[j] += d;
+			lx[j] = x;
+			ly[j] = y;
+		}
+	}
+	if(!at_edge[j] && r >= 0.95f)
+	{
+		at_edge[j] = true;
+		travel[j] = 0.0f;
+		fb_count++;
+		(void)haptics_play_pad_move(st, 2U, j != 0);
+		return;
+	}
+	if(at_edge[j] && r < 0.85f)
+	{
+		at_edge[j] = false;
+	}
+	if(has_dz)
+	{
+		if(in_dz[j] && r >= dz)
+		{
+			in_dz[j] = false;
+			travel[j] = 0.0f;
+			fb_count++;
+			(void)haptics_play_pad_move(st, 1U, j != 0);
+			return;
+		}
+		if(!in_dz[j] && r < dz * 0.8f)
+		{
+			in_dz[j] = true;
+		}
+	}
+	if(travel[j] >= PMOVE_STEP)
+	{
+		travel[j] = 0.0f;
+		fb_count++;
+		(void)haptics_play_pad_move(st, 0U, j != 0);
+	}
 }
 
 /* v10: a mode haptic when the output reaches the edge (k 0, 1 sticks, 2, 3 pads; 4 .. 8 mouse
@@ -2751,6 +2876,15 @@ void remap_process(struct controller_report *r, float dt)
 		}
 	}
 	profile_changed();
+	if(atomic_cas(&link_new, 1, 0) && remap_enabled())
+	{
+		/* the whole state now, and again for 5 s (refresh_outputs); with the remapper off the
+		 * keyboard is lizard mode's, which does the same (lizard_update) */
+		kbd_flush = true; /* for an empty profile, which sends no state of its own */
+		kbd_valid = false;
+		mouse_refresh = true;
+		out_change_ms = k_uptime_get();
+	}
 	if(shutdown_state != 0U)
 	{
 		/* powering off: let go of everything once, then nothing new */
@@ -3137,6 +3271,7 @@ void remap_process(struct controller_report *r, float dt)
 		bool touched = (raw & BIT(j ? CONTROLLER_BUTTON_RIGHT_TOUCHPAD_TOUCH : CONTROLLER_BUTTON_LEFT_TOUCHPAD_TOUCH)) != 0U;
 
 		pad_act[j] = act;
+		pad_move_fb(p, j, an, touched, x, y);
 		int grid_zone = -1;
 
 		if(touched && an->mode == REMAP_ANALOG_GRID)

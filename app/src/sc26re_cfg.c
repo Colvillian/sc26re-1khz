@@ -129,28 +129,55 @@ static const struct cfg_desc descs[SC26RE_CFG_COUNT] = {
 	[SC26RE_CFG_BT_SLOT] = { "bt_slot", 0, 0, 1, NO_REGISTRY, 1 },
 	[SC26RE_CFG_TP_RATE] = { "tp_rate", CONFIG_IBEX_OLYMPUS_FRAME_PERIOD_MS, 1, 4, NO_REGISTRY, 1 },
 	[SC26RE_CFG_IMU_STOCK] = { "imu_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_TP_STOCK] = { "tp_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_GRIP_STOCK] = { "grip_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_STICK_STOCK] = { "stick_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_TRIG_STOCK] = { "trig_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_STOUCH_STOCK] = { "stouch_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_PCLICK_STOCK] = { "pclick_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_RATE_STOCK] = { "rate_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_DOCK_CHARGE] = { "dock_charge", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_TP_EVEN] = { "tp_even", 1, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_HAPTIC_STOCK] = { "haptic_stock", 0, 0, 1, NO_REGISTRY, 1 },
+	[SC26RE_CFG_TP_TOUCH] = { "tp_touch", 3, 1, 5, NO_REGISTRY, 1 },
+	[SC26RE_CFG_USB_CHARGE_LED] = { "usb_charge_led", 1, 0, 1, NO_REGISTRY, 1 },
 };
 
-static int16_t values[SC26RE_CFG_COUNT];
-static bool initialised;
+int16_t sc26re_cfg_values[SC26RE_CFG_COUNT];
+bool sc26re_cfg_initialised;
+
+/* registry id -> the entry that overrides it, -1 for none (the descs are constant: built once).
+ * The report loop, the IMU and the trackpad threads read settings thousands of times a second;
+ * searching all entries on every read took up to 30% of the processor (hwtest profiler, v51.22) */
+/* registry id -> the entry that overrides it + 1, 0 = none: in flash (RAM is short); the same
+ * pairs as the descs' registry_id, checked against them at start (sc26re_cfg_registry_check) */
+const int8_t sc26re_cfg_registry_map[IBEX_SETTING_COUNT] = {
+	[45] = SC26RE_CFG_LED_BRIGHTNESS + 1, [50] = SC26RE_CFG_AUTO_OFF + 1, [51] = SC26RE_CFG_TP_NOISE + 1,
+	[63] = SC26RE_CFG_TP_CLICK + 1,       [68] = SC26RE_CFG_TRIG_CLICK + 1, [76] = SC26RE_CFG_HAPTIC_GAIN + 1,
+};
 
 static void ensure_init(void)
 {
-	if(initialised)
+	if(sc26re_cfg_initialised)
 	{
 		return;
 	}
 	for(size_t i = 0; i < SC26RE_CFG_COUNT; ++i)
 	{
-		values[i] = descs[i].def;
+		sc26re_cfg_values[i] = descs[i].def;
+		/* the flash map must name every override (a desc changed without the map: an error) */
+		if(descs[i].registry_id < IBEX_SETTING_COUNT && sc26re_cfg_registry_map[descs[i].registry_id] != (int8_t)(i + 1))
+		{
+			LOG_ERR("registry map: %s (%u) missing", descs[i].name, descs[i].registry_id);
+		}
 	}
-	initialised = true;
+	sc26re_cfg_initialised = true;
 }
 
-int16_t sc26re_cfg_get(enum sc26re_cfg_id id)
+int16_t sc26re_cfg_get_slow(enum sc26re_cfg_id id)
 {
 	ensure_init();
-	return id < SC26RE_CFG_COUNT ? values[id] : SC26RE_CFG_AUTO;
+	return id < SC26RE_CFG_COUNT ? sc26re_cfg_values[id] : SC26RE_CFG_AUTO;
 }
 
 int16_t sc26re_cfg_clamp(enum sc26re_cfg_id id, int16_t value)
@@ -174,22 +201,27 @@ bool sc26re_cfg_is_auto(enum sc26re_cfg_id id)
 bool sc26re_cfg_registry_override(uint8_t registry_id, int16_t *value)
 {
 	ensure_init();
-	for(size_t i = 0; i < SC26RE_CFG_COUNT; ++i)
-	{
-		if(descs[i].registry_id == registry_id && values[i] != SC26RE_CFG_AUTO)
-		{
-			int32_t v = (int32_t)values[i] * descs[i].registry_mul;
 
-			/* auto-off: 0 minutes = never; the registry has no "never", so use the maximum */
-			if(i == SC26RE_CFG_AUTO_OFF && values[i] == 0)
-			{
-				v = INT16_MAX;
-			}
-			*value = (int16_t)CLAMP(v, INT16_MIN, INT16_MAX);
-			return true;
-		}
+	int i = registry_id < IBEX_SETTING_COUNT ? sc26re_cfg_registry_map[registry_id] - 1 : -1;
+
+	if(i < 0 || sc26re_cfg_values[i] == SC26RE_CFG_AUTO)
+	{
+		return false;
 	}
-	return false;
+	/* stock trackpads: the click and noise thresholds stay Steam's */
+	if((i == SC26RE_CFG_TP_CLICK || i == SC26RE_CFG_TP_NOISE) && sc26re_cfg_values[SC26RE_CFG_TP_STOCK] == 1)
+	{
+		return false;
+	}
+	int32_t v = (int32_t)sc26re_cfg_values[i] * descs[i].registry_mul;
+
+	/* auto-off: 0 minutes = never; the registry has no "never", so use the maximum */
+	if(i == SC26RE_CFG_AUTO_OFF && sc26re_cfg_values[i] == 0)
+	{
+		v = INT16_MAX;
+	}
+	*value = (int16_t)CLAMP(v, INT16_MIN, INT16_MAX);
+	return true;
 }
 
 static int find(const char *path)
@@ -224,7 +256,7 @@ bool sc26re_cfg_read(const char *path, uint8_t *buf, size_t capacity, size_t *le
 		return false;
 	}
 	ensure_init();
-	sys_put_le16((uint16_t)values[i], &buf[0]);
+	sys_put_le16((uint16_t)sc26re_cfg_values[i], &buf[0]);
 	sys_put_le16((uint16_t)descs[i].min, &buf[2]);
 	sys_put_le16((uint16_t)descs[i].max, &buf[4]);
 	buf[6] = descs[i].def == SC26RE_CFG_AUTO ? 1 : 0;
@@ -265,7 +297,7 @@ int sc26re_cfg_stage(const char *path, const uint8_t *value, size_t len)
 			v = v >= 750 ? 1000 : (v >= 375 ? 500 : 250);
 		}
 	}
-	values[i] = v;
+	sc26re_cfg_values[i] = v;
 	LOG_INF("%s = %d%s", descs[i].name, v, v == SC26RE_CFG_AUTO ? " (auto)" : "");
 	apply_side_effects(i);
 	return 0;
@@ -286,11 +318,11 @@ int sc26re_cfg_commit(const char *path)
 	}
 	ensure_init();
 	snprintf(key, sizeof(key), CFG_STORE_PREFIX "%s", descs[i].name);
-	if(values[i] == descs[i].def)
+	if(sc26re_cfg_values[i] == descs[i].def)
 	{
 		return settings_delete(key);
 	}
-	return settings_save_one(key, &values[i], sizeof(values[i]));
+	return settings_save_one(key, &sc26re_cfg_values[i], sizeof(sc26re_cfg_values[i]));
 }
 
 static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
@@ -312,8 +344,8 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 	}
 	/* "follow Steam" only where the setting can (an older firmware may have stored it for one
 	 * that no longer can: its default then, never INT16_MIN as a value) */
-	values[i] = v != SC26RE_CFG_AUTO ? CLAMP(v, descs[i].min, descs[i].max) : descs[i].def;
-	LOG_INF("loaded %s = %d", descs[i].name, values[i]);
+	sc26re_cfg_values[i] = v != SC26RE_CFG_AUTO ? CLAMP(v, descs[i].min, descs[i].max) : descs[i].def;
+	LOG_INF("loaded %s = %d", descs[i].name, sc26re_cfg_values[i]);
 	return 0;
 }
 

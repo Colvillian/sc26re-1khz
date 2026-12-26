@@ -14,15 +14,15 @@ config IBEX_BUILD_TIMESTAMP
 
 config IBEX_STOCK_VERSION_TIMESTAMP
 	hex "Stock firmware version reported to Steam"
-	default 0x6ae90bc5
+	default 0x6b19c043
 	help
-	  Build timestamp of the Valve stock firmware sc26re matches (6AE90BC5). Reported over
+	  Build timestamp of the Valve stock firmware sc26re matches (6B19C043). Reported over
 	  wireless and in the version attribute; if it is older than the firmware bundled with
 	  Steam, Steam asks for a firmware update every time the controller connects.
 
 config IBEX_STOCK_VERSION_SHA
 	string "Stock firmware git SHA reported to Steam"
-	default "1c979e4f05d6"
+	default "1845f4e55901"
 
 config IBEX_FIRMWARE_IDENTITY
 	string "Custom firmware identity"
@@ -145,6 +145,15 @@ config IBEX_HWTEST
 	  The hardware test page plays a script of inputs (RAM only, at most
 	  10 s, stopped by the Steam button) and reads back the remapper's
 	  output. Turn off for release builds.
+
+config IBEX_HWTEST_PERF
+	bool "Performance counters in the hardware test build (report loop stages, code sections, profiler)"
+	depends on IBEX_HWTEST
+	default n
+	help
+	  sc26re/perf3, perf3m, hwacc/<page>, tptime, prof/... and (with
+	  THREAD_RUNTIME_STATS) tusage/<n>: the measurements behind the v51.22
+	  report-rate work. Off in the standard hardware test build (RAM).
 
 config SC26RE_DIAG
 	bool "Diagnostic counters for testing (test builds only, off for releases)"

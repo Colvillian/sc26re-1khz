@@ -34,9 +34,7 @@
 #include "gyro_mouse.h"
 #include "remap.h"
 #include "sdl/controller_constants.h"
-#ifdef CONFIG_IBEX_HWTEST
 #include "hwtest.h"
-#endif
 
 LOG_MODULE_REGISTER(imu);
 
@@ -309,8 +307,25 @@ static int16_t clamp_i16_int(int32_t value)
 	return (int16_t)CLAMP(value, INT16_MIN, INT16_MAX);
 }
 
+/* v51.22 stock IMU: Valve's 6AE90BC5 conversions (0x3bbb0 / 0x3bda0), floats truncated, stored as
+ * int16 without a clamp; checked against Valve's instruction sequence in tools/ofw_emu/imu_test.py */
+__attribute__((noinline)) int16_t ofw_accel_to_report(float ms2)
+{
+	return (int16_t)(int32_t)((ms2 / 19.6133f) * 32767.0f);
+}
+
+__attribute__((noinline)) int16_t ofw_gyro_to_report(float rad_s)
+{
+	return (int16_t)(int32_t)((((rad_s * 180.0f) / 3.14159274f) * 32767.0f) / 2000.0f);
+}
+
 static int16_t accel_axis_to_report(float ms2)
 {
+	if(imu_stock)
+	{
+		return ofw_accel_to_report(ms2);
+	}
+
 	float report_units =
 	    ms2 * 1000000.0f / ((float)SENSOR_G / 1000000.0f * IMU_ACCEL_UG_PER_REPORT_UNIT);
 
@@ -319,6 +334,11 @@ static int16_t accel_axis_to_report(float ms2)
 
 static int16_t gyro_axis_to_report(float rad_s)
 {
+	if(imu_stock)
+	{
+		return ofw_gyro_to_report(rad_s);
+	}
+
 	int32_t degrees_e5 = (int32_t)(rad_s * IMU_DEGREES_E5_PER_RADIAN);
 
 	return clamp_i16_int(degrees_e5 / IMU_GYRO_REPORT_SCALE_DIVISOR);
@@ -341,7 +361,8 @@ static void apply_orientation_i16(int16_t xyz[3])
 		{
 			value += mounting_matrix[row * 3 + col] * in[col];
 		}
-		xyz[row] = clamp_i16_int(value);
+		/* stock 0x3b994 keeps the low 16 bits */
+		xyz[row] = imu_stock ? (int16_t)value : clamp_i16_int(value);
 	}
 }
 #endif
@@ -558,6 +579,33 @@ static void load_cached_imu_report(struct controller_report *report)
  * report carries no gyro/accel and an identity quaternion (the timestamp
  * still moves, so report freshness stays visible).
  */
+/*
+ * Companion mode (v51.22): while the desktop Companion app says it runs (a heartbeat at least
+ * every IMU_COMPANION_TIMEOUT_MS), the gyro mouse movement does not go out as mouse reports but
+ * rides in the pad report, which hides the motion data while the gyro mouse is on anyway:
+ * accel X / Y carry the running total of the mouse counts (int16, wrapping), accel Z the marker
+ * IMU_COMPANION_MARK. The Companion moves the cursor from these totals at its own rate (it fills
+ * the time between reports from the last speed). No heartbeat for that long: back to mouse reports.
+ */
+/* the heartbeat comes once a second: each one takes the Puck's settings channel for a moment */
+#define IMU_COMPANION_TIMEOUT_MS 2500U
+#define IMU_COMPANION_MARK       0x5C26
+static atomic_t companion_seen_ms;
+static volatile int16_t companion_sum_x;
+static volatile int16_t companion_sum_y;
+
+void imu_companion_heartbeat(void)
+{
+	atomic_set(&companion_seen_ms, (atomic_val_t)(k_uptime_get_32() | 1U));
+}
+
+bool imu_companion_active(void)
+{
+	const uint32_t seen = (uint32_t)atomic_get(&companion_seen_ms);
+
+	return seen != 0U && k_uptime_get_32() - seen < IMU_COMPANION_TIMEOUT_MS;
+}
+
 static void hide_motion_if_mouse(struct controller_report *report)
 {
 	if(!gyro_mouse_active())
@@ -567,6 +615,12 @@ static void hide_motion_if_mouse(struct controller_report *report)
 	report->gyro_x = report->gyro_y = report->gyro_z = 0;
 	report->accel_x = report->accel_y = report->accel_z = 0;
 	fill_identity_quaternion_report(report);
+	if(imu_companion_active())
+	{
+		report->accel_x = companion_sum_x;
+		report->accel_y = companion_sum_y;
+		report->accel_z = IMU_COMPANION_MARK;
+	}
 }
 
 #if IMU_HAS_DEVICE
@@ -1042,6 +1096,7 @@ int imu_init(void)
 		k_thread_create(&imu_stream_thread, imu_stream_stack,
 		                K_THREAD_STACK_SIZEOF(imu_stream_stack), imu_stream_thread_main, NULL, NULL,
 		                NULL, K_PRIO_PREEMPT(IMU_STREAM_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
+		HWT_THREAD("imu_strm", &imu_stream_thread);
 		(void)k_thread_name_set(&imu_stream_thread, "imu_stream");
 		if(!imu_stock)
 		{
@@ -1049,6 +1104,7 @@ int imu_init(void)
 			k_thread_create(&imu_fast_thread, imu_fast_stack, K_THREAD_STACK_SIZEOF(imu_fast_stack),
 			                imu_fast_thread_main, NULL, NULL, NULL,
 			                K_PRIO_PREEMPT(IMU_FAST_THREAD_PRIORITY), K_FP_REGS, K_NO_WAIT);
+			HWT_THREAD("imu_fast", &imu_fast_thread);
 			(void)k_thread_name_set(&imu_fast_thread, "imu_fast");
 		}
 	}
@@ -1844,6 +1900,20 @@ static bool imu_send_mouse(void)
 	int8_t dx, dy;
 	uint8_t m[5] = { 0 };
 
+	if(imu_companion_active())
+	{
+		/* the movement rides in the pad report (hide_motion_if_mouse) */
+		bool any = false;
+
+		while(gyro_mouse_take(&dx, &dy))
+		{
+			companion_sum_x = (int16_t)(companion_sum_x + dx);
+			companion_sum_y = (int16_t)(companion_sum_y + dy);
+			gyro_mouse_note_sent(dx, dy);
+			any = true;
+		}
+		return any;
+	}
 	if(!gyro_mouse_take(&dx, &dy))
 	{
 		return false;
@@ -2002,6 +2072,7 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 		{
 			continue;
 		}
+		HWT_T(hwt_i);
 		{
 			/* gyro rate and operating mode in the sensor (Live settings). Mode 0 high-accuracy
 			 * ODR (HAODR set 1: 2000 / 4000 / 8000 Hz, the default), 1 high-performance (1920 /
@@ -2171,11 +2242,13 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 		/* gyro X/Y/Z then accel X/Y/Z, little endian; BDU keeps each pair coherent */
 		uint32_t c0 = k_cycle_get_32();
 
+		HWT_ACC_NEXT(HWT_ACC_IMU_PRE, hwt_i);
 		if(imu_reg_read(IMU_REG_OUTX_L_G, raw, sizeof(raw)) != 0)
 		{
 			atomic_inc(&imu_fast_errors);
 			continue;
 		}
+		HWT_ACC_NEXT(HWT_ACC_IMU_READ, hwt_i);
 		{
 			uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - c0);
 			k_spinlock_key_t key = k_spin_lock(&imu_stats_lock);
@@ -2228,6 +2301,7 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 			gyro_mouse_gravity(ga);
 		}
 		k_mutex_unlock(&imu_io_lock);
+		HWT_ACC_NEXT(HWT_ACC_IMU_PROC, hwt_i);
 		{
 			/* gyro as mouse: feed every sample (also handles its button chords) */
 			struct controller_report st;
@@ -2241,8 +2315,9 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 			                gm_last_us ? (float)(now_us - gm_last_us) * 1e-6f : 0.001f);
 			gm_last_us = now_us;
 		}
+		HWT_ACC_NEXT(HWT_ACC_IMU_GM, hwt_i);
 		if(transport_usb_state_reports_allowed() && imu_paces_usb() &&
-		   sc26re_cfg_get(SC26RE_CFG_REPORT_RATE) >= 1000)
+		   sc26re_cfg_get(SC26RE_CFG_REPORT_RATE) >= 1000 && sc26re_cfg_get(SC26RE_CFG_RATE_STOCK) != 1)
 		{
 			/*
 			 * Send the new sample right here with the report loop's latest
@@ -2280,12 +2355,14 @@ static void imu_fast_thread_main(void *arg1, void *arg2, void *arg3)
 			uint32_t period = k_us_to_ticks_floor32(
 			    1000000U / (uint32_t)MAX(sc26re_cfg_get(SC26RE_CFG_GM_RATE_WL), 125) - 300U);
 
-			if(now - gm_wl_last >= period && gyro_mouse_has_counts() && imu_send_mouse())
+			if((imu_companion_active() || now - gm_wl_last >= period) && gyro_mouse_has_counts() &&
+			   imu_send_mouse())
 			{
 				gm_wl_last = now;
 			}
 			hardware_signal_input_changed();
 		}
+		HWT_ACC(HWT_ACC_IMU_OUT, hwt_i);
 	}
 }
 #else
