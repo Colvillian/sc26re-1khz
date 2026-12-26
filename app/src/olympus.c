@@ -19,7 +19,10 @@
 #include "analog.h"
 #include "haptics.h"
 #include "ibex_settings_registry.h"
+#include "imu.h"
 #include "olympus.h"
+#include "pad_even.h"
+#include "triton_state_report.h"
 #if CONFIG_IBEX_OLYMPUS_I2C_FREQ_KHZ != 400
 #include <hal/nrf_twim.h>
 #endif
@@ -1348,6 +1351,19 @@ static void decode_pad(struct olympus_pad_state *state, const int16_t *x_samples
 	    registry_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_ON, OLYMPUS_TOUCH_THRESHOLD);
 	release_threshold =
 	    registry_setting_or_default(IBEX_SETTING_TIMP_TOUCH_THRESHOLD_OFF, OLYMPUS_RELEASE_THRESHOLD);
+	{
+		/* setting tp_touch, per mille of Steam's touch / release thresholds; level 1 = unchanged,
+		 * 3 = default: closest to a controller on Valve's firmware, compared by hand side by side
+		 * on the cable. Only while a charger / USB powers the controller: on battery the pads feel
+		 * the finger less, and level 3 let go of it in the middle of a movement (47 lifts in 173 s
+		 * of touch, 2 in 47 s with level 1; Puck, v51.25 test) */
+		static const uint16_t on[] = { 1000, 1231, 1462, 1769, 2154 };
+		static const uint16_t off[] = { 1000, 1250, 1500, 1800, 2200 };
+		uint32_t level = olympus_on_battery ? 0U : CLAMP(sc26re_cfg_get(SC26RE_CFG_TP_TOUCH), 1, 5) - 1;
+
+		touch_threshold = touch_threshold * on[level] / 1000;
+		release_threshold = release_threshold * off[level] / 1000;
+	}
 	grip_touch = grip_touch_threshold();
 	grip_release = grip_release_threshold(grip_touch);
 	filtered_pressure =
@@ -1614,6 +1630,7 @@ static __noinline void olympus_process_sensor_payload(const uint8_t *payload)
 		next.buttons |= BIT(CONTROLLER_BUTTON_RIGHT_GRIP_TOUCH);
 	}
 
+	next.pad_frame_us = left_touched || right_touched ? MAX((uint32_t)k_ticks_to_us_floor64(k_uptime_ticks()), 1U) : 0U;
 	k_mutex_lock(&olympus_report_mutex, K_FOREVER);
 	olympus_report = next;
 	olympus_report_valid = true;
@@ -2094,6 +2111,7 @@ void olympus_read_report(struct controller_report *report)
 		report->touchpad_right_x = 0;
 		report->touchpad_right_y = 0;
 		report->touchpad_right_pressure = 0;
+		report->pad_frame_us = 0;
 		report->buttons &= ~OLYMPUS_REPORT_BUTTON_MASK;
 		return;
 	}
@@ -2105,8 +2123,49 @@ void olympus_read_report(struct controller_report *report)
 	report->touchpad_right_x = olympus_report.touchpad_right_x;
 	report->touchpad_right_y = olympus_report.touchpad_right_y;
 	report->touchpad_right_pressure = olympus_report.touchpad_right_pressure;
+	report->pad_frame_us = olympus_report.pad_frame_us;
 	report->buttons |= olympus_report.buttons;
 	k_mutex_unlock(&olympus_report_mutex);
+}
+
+/* 250 reports/s (Stock report rate, Stock IMU): one reading per report already, nothing to spread */
+bool olympus_even_on(void)
+{
+	return sc26re_cfg_get(SC26RE_CFG_TP_EVEN) != 0 && sc26re_cfg_get(SC26RE_CFG_RATE_STOCK) != 1 &&
+	       !imu_stock_mode();
+}
+
+/* the trackpad positions of a finished pad report (body without the id) as they go to the PC, on every
+ * link (pad_even.h). frame_us: the report's pad_frame_us, at_us: when the PC gets it */
+void olympus_even_body(uint8_t *body, uint32_t frame_us, uint32_t at_us)
+{
+	static struct pad_even even;
+	static struct k_spinlock lock;
+	const uint32_t buttons = sys_get_le32(&body[TRITON_STATE_BUTTONS]);
+	const bool touched[2] = {
+		(buttons & BIT(CONTROLLER_BUTTON_LEFT_TOUCHPAD_TOUCH)) != 0U,
+		(buttons & BIT(CONTROLLER_BUTTON_RIGHT_TOUCHPAD_TOUCH)) != 0U,
+	};
+	static const uint8_t at[4] = { TRITON_STATE_TOUCHPAD_LEFT_X, TRITON_STATE_TOUCHPAD_LEFT_Y,
+	                               TRITON_STATE_TOUCHPAD_RIGHT_X, TRITON_STATE_TOUCHPAD_RIGHT_Y };
+	int16_t pads[4];
+	k_spinlock_key_t key;
+
+	if(!olympus_even_on())
+	{
+		return;
+	}
+	for(int i = 0; i < 4; ++i)
+	{
+		pads[i] = (int16_t)sys_get_le16(&body[at[i]]);
+	}
+	key = k_spin_lock(&lock);
+	pad_even_step(&even, frame_us, at_us, touched, pads);
+	k_spin_unlock(&lock, key);
+	for(int i = 0; i < 4; ++i)
+	{
+		sys_put_le16((uint16_t)pads[i], &body[at[i]]);
+	}
 }
 
 void olympus_get_debug_snapshot(struct olympus_debug_snapshot *snapshot)

@@ -15,6 +15,9 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 - **Gyro mouse and pad together over the Puck:** the gyro mouse goes first at its Mouse rate (up to 500), and the pad state fills the gaps, up to 250 times a second, without the Puck dropping a mouse report (v51.21+).
 - **Gyro at 1000 Hz** (accelerometer 500 Hz), with fresh motion data in almost every report.
 - **Trackpads polled every 1 ms** instead of every 4 ms (about 300 frames per second while touched, up from 250).
+- **Even trackpad movement** (v51.25+): Steam gets the finger's movement spread evenly over the 1000 reports per second, so its trackball keeps the right speed when you let go. Costs about 4 ms on trackpad movement in Steam only; it can be switched off.
+- **Trackpad touch sensitivity on the cable** (v51.25+): five levels; the default, 3, felt closest to a controller on Valve's firmware.
+- **Breathing green LED while charging on USB** (v51.25+), as Valve's; it can be switched off.
 
 **A remapper inside the controller**
 - Four profiles stored in the controller. Every input can become keyboard keys, mouse buttons and movement, or Steam / Xbox pad buttons: back buttons, stick touch, grip touch, trackpads, triggers (soft and full pull), the gyro and the accelerometer.
@@ -26,7 +29,7 @@ This is a fork of [mwdmwd/sc26re](https://github.com/mwdmwd/sc26re), the open-so
 - **Gyro mouse / joystick**: activation by a button or by touching a stick, real-world sensitivity with a 360° calibration, flick stick.
 - **Two sets of gyro dead bands**: the ones under Gyro calibration (set by the full calibration) act only on the gyro Steam Input and games read; the Mouse dead bands (Advanced) act only on the firmware's gyro mouse / joystick. The remapper copies one set to the other with one button.
 - **Accelerometer**: tilt as a stick or as buttons, and motion gestures (jabs, jolts, shake).
-- **Stock settings**: any part of the controller (sticks, triggers, trackpads, grip sensors, stick touch, trackpad click, IMU), or all at once with **STOCK CONTROLLER MODE**, works exactly as in Valve's firmware, checked against Valve's code in an ARM emulator; the remapper and 1 kHz stay available. An optional **Stock report rate** gives Valve's 250 reports/s.
+- **Stock settings**: any part of the controller (sticks, triggers, trackpads, grip sensors, stick touch, trackpad click, Steam's haptics (v51.25+), IMU), or all at once with **STOCK CONTROLLER MODE**, works exactly as in Valve's firmware, checked against Valve's code in an ARM emulator; the remapper and 1 kHz stay available. An optional **Stock report rate** gives Valve's 250 reports/s.
 - **Gyro mouse densify** in the Companion app (Windows, Linux): the cursor moves in smaller steps at up to 4000 per second while the gyro mouse is on. Works over USB, the Puck and Bluetooth. For a problem report, start the Companion with the environment variable `SC26RE_DENSIFY_DIAG=1`: it writes `sc26re-densify-diag.txt` to Downloads.
 - **Steam Input layouts**: import a `.vdf` file or a community layout straight from its `steam://controllerconfig/...` link, and export your profiles back to Steam Input.
 
@@ -62,7 +65,7 @@ While Steam is held these buttons never reach the game. At power-on, hold the bu
 ## Download and flash
 
 1. Download **`SC26RE_1k.fw`** from the [latest release](https://github.com/pablo89898991/sc26re-1khz/releases/latest). Every release lists what changed.
-2. Press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html). Then open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, close Steam, connect the controller with a USB cable, **untick keep settings** and flash the file with its flasher. Afterwards import your profiles again and pair the Puck and Bluetooth hosts again; the release notes list every step.
+2. Press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html). Then open the [Report Meter](https://pablo89898991.github.io/sc26re-1khz/meter.html) in Chrome or Edge, close Steam, connect the controller with a USB cable, leave **keep settings** unticked and flash the file with its flasher. Afterwards import your profiles again and pair the Puck and Bluetooth hosts again; the release notes list every step.
 3. Other flashers, such as the [Ibex Web Utilities](https://opensteamcontroller.github.io/Ibex-Web-Utilities/), erase the custom firmware's storage: settings, calibrations, pairings and remapper profiles. Before using one, press **Export** for each profile in the [Remapper](https://pablo89898991.github.io/sc26re-1khz/remap.html) and **Import** them afterwards. The Ibex Web Utilities also flash Valve's original firmware if you want to go back.
 
 If the controller does not start, put it in Valve's bootloader by hand: hold **View + Menu + A**, then press **Steam** to power it on, and flash again.
