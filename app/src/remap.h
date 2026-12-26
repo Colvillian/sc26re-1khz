@@ -209,6 +209,19 @@ struct remap_analog
 	uint16_t press;   /* trackpads with REMAP_AF_PRESSURE: pressure needed, 0.01 % */
 } __packed;
 
+/* custom analog stick filters (decoupled from anti_dz / dz_out): one per stick, kept out of the
+ * profile layout so struct remap_analog and the profile sizes stay exactly as they are */
+#define REMAP_STICK_FILTER_SLOTS 2 /* 0 left stick, 1 right stick */
+struct remap_stick_filter
+{
+	uint8_t enabled;   /* 0 = stock behavior, 1 = active */
+	uint8_t reserved;
+	uint16_t attack;   /* 0..10000: initial push damping */
+	uint16_t release;  /* 0..10000: return / whip damping */
+	uint16_t reversal; /* 0..10000: cross-center snap damping */
+	uint16_t bubble;   /* 0..10000: holding bubble radius */
+} __packed;
+
 /* mode shift groups: while the group's shift button is held it uses its
  * alternative settings and bindings */
 enum

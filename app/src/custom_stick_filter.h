@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "remap.h" /* struct remap_stick_filter, REMAP_STICK_FILTER_SLOTS */
+
 /* Build #12 + separate filter struct support:
  * - When cfg != NULL and cfg->enabled == 0: pass through untouched.
  * - When cfg != NULL and cfg->enabled != 0: read attack, release, reversal, bubble (0..10000).

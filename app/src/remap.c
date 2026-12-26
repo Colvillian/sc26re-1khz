@@ -4276,6 +4276,40 @@ void remap_process(struct controller_report *r, float dt)
 }
 
 
+/* ---- custom stick filters: sc26re/sf/<slot>, slot 0 left stick, 1 right stick ---- */
+#define SF_PREFIX "sc26re/sf/"
+BUILD_ASSERT(sizeof(struct remap_stick_filter) == 10, "stick filter layout (web/remap.html)");
+static struct remap_stick_filter sf_staging;
+static int8_t sf_staging_s = -1;
+
+static int sf_parse(const char *path, int *slot, int *off)
+{
+	if(strncmp(path, SF_PREFIX, strlen(SF_PREFIX)) != 0)
+	{
+		return -1;
+	}
+	path += strlen(SF_PREFIX);
+	if(path[0] < '0' || path[0] >= '0' + REMAP_STICK_FILTER_SLOTS)
+	{
+		return -1;
+	}
+	*slot = path[0] - '0';
+	*off = -1;
+	if(path[1] == '/')
+	{
+		*off = (int)strtol(&path[2], NULL, 16);
+		if(*off < 0 || *off >= (int)sizeof(struct remap_stick_filter))
+		{
+			return -1;
+		}
+	}
+	else if(path[1] != '\0')
+	{
+		return -1;
+	}
+	return 0;
+}
+
 /* ---- response curves (v51.7): sc26re/crv/<slot>[/<offset hex>], slot 0..3 or g ---- */
 #define CRV_PREFIX "sc26re/crv/"
 BUILD_ASSERT(sizeof(struct remap_curves) == 68, "curve layout (web/remap.html)");
@@ -4395,6 +4429,18 @@ static int acc_load_cb(const char *key, size_t len, settings_read_cb read_cb, vo
 		return 0;
 	}
 	(void)read_cb(cb_arg, &accs[key[0] - '0'], len);
+	return 0;
+}
+
+static int sf_load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	ARG_UNUSED(param);
+	if(key == NULL || key[1] != '\0' || len != sizeof(struct remap_stick_filter) || key[0] < '0' ||
+	   key[0] >= '0' + REMAP_STICK_FILTER_SLOTS)
+	{
+		return 0;
+	}
+	(void)read_cb(cb_arg, &custom_stick_cfg[key[0] - '0'], len);
 	return 0;
 }
 
@@ -4741,7 +4787,8 @@ bool remap_path(const char *path)
 {
 	int p, o;
 
-	return parse_path(path, &p, &o) == 0 || crv_parse(path, &p, &o) == 0 || acc_parse(path, &p, &o) == 0;
+	return parse_path(path, &p, &o) == 0 || crv_parse(path, &p, &o) == 0 || acc_parse(path, &p, &o) == 0 ||
+	       sf_parse(path, &p, &o) == 0;
 }
 
 bool remap_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
@@ -4749,6 +4796,17 @@ bool remap_read(const char *path, uint8_t *buf, size_t capacity, size_t *len)
 	int p, o;
 	size_t n;
 
+	if(sf_parse(path, &p, &o) == 0)
+	{
+		if(o < 0)
+		{
+			return false;
+		}
+		n = MIN(MIN((size_t)CHUNK, capacity), sizeof(struct remap_stick_filter) - (size_t)o);
+		memcpy(buf, (const uint8_t *)&custom_stick_cfg[p] + o, n);
+		*len = n;
+		return true;
+	}
 	if(crv_parse(path, &p, &o) == 0)
 	{
 		if(o < 0)
@@ -4905,6 +4963,20 @@ int remap_stage(const char *path, const uint8_t *value, size_t len)
 {
 	int p, o;
 
+	if(sf_parse(path, &p, &o) == 0)
+	{
+		if(o < 0)
+		{
+			return -EINVAL;
+		}
+		if(sf_staging_s != p)
+		{
+			sf_staging = custom_stick_cfg[p];
+			sf_staging_s = (int8_t)p;
+		}
+		memcpy((uint8_t *)&sf_staging + o, value, MIN(len, sizeof(sf_staging) - (size_t)o));
+		return 0;
+	}
 	if(crv_parse(path, &p, &o) == 0)
 	{
 		if(o < 0)
@@ -4960,6 +5032,16 @@ int remap_commit(const char *path)
 	char key[24];
 	int p, o;
 
+	if(sf_parse(path, &p, &o) == 0)
+	{
+		if(sf_staging_s == p)
+		{
+			custom_stick_cfg[p] = sf_staging;
+			sf_staging_s = -1;
+		}
+		snprintf(key, sizeof(key), "user/sf/%c", '0' + p);
+		return settings_save_one(key, &custom_stick_cfg[p], sizeof(custom_stick_cfg[p]));
+	}
 	if(crv_parse(path, &p, &o) == 0)
 	{
 		if(crv_staging_s == p)
@@ -5057,6 +5139,7 @@ void remap_init(void)
 	(void)settings_load_subtree_direct("user/remap", load_cb, NULL);
 	(void)settings_load_subtree_direct("user/crv", crv_load_cb, NULL);
 	(void)settings_load_subtree_direct("user/acc", acc_load_cb, NULL);
+	(void)settings_load_subtree_direct("user/sf", sf_load_cb, NULL);
 }
 
 #ifdef SC26RE_SIM

@@ -132,7 +132,7 @@
   </div>
 </div>
 <div class="wrap">
-  <nav class="views"><button class="view on" data-v="map">Buttons &amp; profiles</button><button class="view" data-v="gyro">Gyro &amp; gyro mouse</button><button class="view" data-v="ctl">Controller settings</button><button class="view" data-v="cal">Calibration</button><button class="view" data-v="ovl">Overlay</button><button class="view" data-v="stock">Stock settings</button><button class="view" data-v="help">How it works</button></nav>
+  <nav class="views"><button class="view on" data-v="map">Buttons &amp; profiles</button><button class="view" data-v="gyro">Gyro &amp; gyro mouse</button><button class="view" data-v="ctl">Controller settings</button><button class="view" data-v="cal">Calibration</button><button class="view" data-v="filt">Stick filters</button><button class="view" data-v="ovl">Overlay</button><button class="view" data-v="stock">Stock settings</button><button class="view" data-v="help">How it works</button></nav>
 
   <section id="v_map">
     <div class="panel">
@@ -240,7 +240,16 @@
     </div>
   </section>
 
-  <section id="v_ovl" hidden>
+  <section id="v_filt" hidden>
+  <div class="panel">
+    <h2>Custom stick filters</h2>
+    <p class="note" style="margin:0 0 10px">Attack / release / reversal damping and the holding bubble for each stick, kept apart from the stock anti_dz and dz_out sliders (those stay stock). Settings are per stick and survive reboots.</p>
+    <div id="filtBox"></div>
+    <p id="filtStatus" class="note" style="min-height:1.2em;margin:6px 0 0"></p>
+    <button class="primary" id="filtSave">Apply filters</button>
+  </div>
+</section>
+<section id="v_ovl" hidden>
     <div class="panel">
       <div class="bar">
         <button class="primary" id="ovPip" title="A small Chrome window that stays on top of every other window, also over a game in a borderless window (not over exclusive full screen)">Open on top of the game</button>
@@ -665,7 +674,7 @@ function picture(){
 function gyroSummary(){ const e=document.getElementById("g_gm_output"), a=document.getElementById("g_gm_act_button");
   if(!e||!e.options.length||e.selectedIndex<0) return "gyro, gyro mouse / joystick →";
   return e.options[e.selectedIndex].text+(a&&a.selectedIndex>=0?" · "+a.options[a.selectedIndex].text:"")+" →"; }
-function showView(v){ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on",x.dataset.v===v)); for(const k of ["map","gyro","ctl","cal","ovl","stock","help"]) $("#v_"+k).hidden=k!==v; window.scrollTo(0,0); ovShown(v==="ovl"); }
+function showView(v){ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on",x.dataset.v===v)); for(const k of ["map","gyro","ctl","cal","filt","ovl","stock","help"]) $("#v_"+k).hidden=k!==v; window.scrollTo(0,0); ovShown(v==="ovl"); if(v==="filt") filtRender(); }
 function render(){
   buildTabs(); updXbWarn();
   $("#pname").value=nameOf(prof[cur]); $("#block").checked=(prof[cur][17]&1)!==0;
@@ -1397,6 +1406,42 @@ function accWire(p){ if(!fwAcc||!$("#acst")) return; const v=accDV(p);
   $("#acgy").onchange=e=>{ acc[p][1]=(acc[p][1]&~192)|+e.target.value; setDirty(); render(); };
   document.querySelectorAll(".acf").forEach(c=>c.onchange=()=>{ const f=+c.dataset.f; acc[p][1]=(acc[p][1]&~f)|(c.checked?f:0); setDirty(); }); }
 
+/* ---- custom stick filters (custom-filter-tab firmware): per stick in sc26re/sf/<slot>, 10 bytes:
+   enabled (0 stock, 1 active), reserved, attack, release, reversal, bubble (u16, 0..10000 = 0..100 %) ---- */
+const SF_SIZE=10, SF_SLOTS=2, SF_NAMES=["Left stick","Right stick"];
+const SF_F=[["attack","Attack damping","initial push"],["release","Release / return damping","return / whip"],["reversal","Reversal damping","cross-center snap"],["bubble","Holding bubble radius","hold bubble"]];
+const sf=[0,1].map(()=>new Uint8Array(SF_SIZE)); let fwSf=null;
+const sfDV=s=>new DataView(sf[s].buffer);
+const sfGet=(s,k)=>sfDV(s).getUint16(2+2*k,true);
+function sfSet(s,k,v){ sfDV(s).setUint16(2+2*k,Math.max(0,Math.min(10000,Math.round(v))),true); }
+async function sfRead(s){ const out=new Uint8Array(SF_SIZE);
+  for(let o=0;o<SF_SIZE;){ const d=await read(`sc26re/sf/${s}/${o.toString(16)}`); if(!d||!d.length) return null; out.set(d.slice(0,SF_SIZE-o),o); o+=d.length; }
+  return out; }
+async function sfWrite(s){ const b=sf[s];
+  for(let attempt=0;attempt<4;attempt++){
+    for(let o=0;o<SF_SIZE;o+=CH) await send(`sc26re/sf/${s}/${o.toString(16)}`,0xEE,Array.from(b.slice(o,Math.min(o+CH,SF_SIZE))));
+    await send(`sc26re/sf/${s}`,0xEF);
+    const back=await sfRead(s); if(back&&back.every((v,i)=>v===b[i])) return true; }
+  return false; }
+async function sfReadAll(){ try{ for(const s of [0,1]){ const d=await sfRead(s); if(!d){ fwSf=false; return; } sf[s].set(d); } fwSf=true; }catch(e){ fwSf=false; } }
+function filtHtml(){
+  if(!fwSf) return `<p class="note wrap">Needs the custom-filter controller firmware - connect to it to load the stick filters.</p>`;
+  let h="";
+  for(const s of [0,1]){
+    h+=`<div class="card" style="margin-bottom:12px"><div class="row2"><label>${SF_NAMES[s]}</label><span><label class="note"><input type="checkbox" class="sfe" data-s="${s}"${sf[s][0]?" checked":""}> enabled</label></span><small>off = the stick's stock anti_dz / dz_out behavior</small></div>`;
+    SF_F.forEach(([k,label,hint],ki)=>{ const v=sfGet(s,ki);
+      h+=`<div class="row2"><label>${label}</label><span class="slw"><input type="range" class="sfr" data-s="${s}" data-k="${ki}" min="0" max="10000" step="100" value="${v}"><input type="number" class="num sfn" data-s="${s}" data-k="${ki}" min="0" max="10000" step="100" value="${v}"><span class="unit">/ 10000</span></span><small>${hint} - 0-100 %</small></div>`; });
+    h+=`</div>`; }
+  return h; }
+function filtWire(){
+  document.querySelectorAll(".sfe").forEach(e=>e.onchange=()=>{ sf[+e.dataset.s][0]=e.target.checked?1:0; });
+  document.querySelectorAll(".sfr").forEach(r=>r.oninput=()=>{ const s=+r.dataset.s,k=+r.dataset.k; sfSet(s,k,+r.value); const n=document.querySelector(`.sfn[data-s="${s}"][data-k="${k}"]`); if(n) n.value=r.value; });
+  document.querySelectorAll(".sfn").forEach(n=>n.onchange=()=>{ const s=+n.dataset.s,k=+n.dataset.k; sfSet(s,k,+n.value||0); const r=document.querySelector(`.sfr[data-s="${s}"][data-k="${k}"]`); if(r) r.value=sfGet(s,k); }); }
+function filtRender(){ const box=document.getElementById("filtBox"); if(!box) return; box.innerHTML=filtHtml(); filtWire(); }
+async function filtSave(){ if(!fwSf) return; const st=document.getElementById("filtStatus"); st.textContent="saving...";
+  try{ for(const s of [0,1]){ if(!await sfWrite(s)){ st.innerHTML=`<span class="err">${SF_NAMES[s]} did not verify - try again</span>`; return; } } st.innerHTML=`<span class="ok">stick filters saved</span>`; }
+  catch(e){ st.innerHTML=`<span class="err">${e.message}</span>`; } }
+$("#filtSave").onclick=async()=>{ await filtSave(); };
 async function readProfile(p){ const b=new Uint8Array(PROF_SIZE);
   for(let o=0;o<PROF_SIZE;o+=CH){
     if(o>=V6_SIZE&&b[1]===6) break; /* older firmware: a v6 profile, nothing after it */
@@ -1418,7 +1463,7 @@ async function readAll(ask){
   await profIdle(); bulk++;
   try{ $("#pstatus").textContent="reading…";
     for(let p=0;p<4;p++){ const b=await readProfile(p); prof[p]=b[0]===0xA7&&b[1]===PROF_VER?b:emptyProfile(); }
-    await crvReadAll(); if(typeof gyCrvRender==="function") gyCrvRender(); await accReadAll();
+    await crvReadAll(); if(typeof gyCrvRender==="function") gyCrvRender(); await accReadAll(); await sfReadAll(); filtRender();
     fwV7=null;
     setDirty(false); render(); $("#pstatus").innerHTML='<span class="ok">profiles loaded from the controller</span>';
   }catch(e){ $("#pstatus").innerHTML=`<span class="err">${e.message}</span>`; }
