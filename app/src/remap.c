@@ -1283,16 +1283,48 @@ static void stick_analog(int i, const struct remap_analog *an, const struct rema
 	}
 }
 
-/* sticks to Steam: inner / outer dead zones rescaled to the full range */
-static void stick_dead_zones(int i, const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y)
+/* sticks to Steam: the custom filters see the raw stick, then the stock inner / outer dead
+ * zones rescale the filtered output to the full range (with the filter off this is exactly
+ * the stock behaviour: inner dead zone, outer rescale, curve, anti dead zone floor) */
+static void stick_dead_zones(int i, const struct remap_analog *an, const uint16_t *crv, int16_t *x, int16_t *y,
+                             float dt)
 {
-	(void)crv;
-	float ox = (float)*x / 32767.0f;
-	float oy = (float)*y / 32767.0f;
-	const struct remap_stick_filter *cfg =
-		(i >= 0 && i < REMAP_STICK_FILTER_SLOTS) ? &custom_stick_cfg[i] : NULL;
+	float fx = (float)*x / 32767.0f, fy = (float)*y / 32767.0f;
+	float in = (float)an->dz_in * 0.0001f, out = 1.0f - (float)an->dz_out * 0.0001f;
+	float m, k;
 
-	custom_apply_stick_filters(an, cfg, ox, oy, x, y);
+	custom_apply_stick_filters(i, dt, &custom_stick_cfg[i], fx, fy, x, y);
+	fx = (float)*x / 32767.0f;
+	fy = (float)*y / 32767.0f;
+	m = sqrtf(fx * fx + fy * fy);
+
+	if(crv == NULL && an->dz_in == 0U && an->dz_out == 0U && an->anti_dz == 0U &&
+	   (an->curve == 0U || an->curve == 100U))
+	{
+		return;
+	}
+	if(out < in + 0.05f)
+	{
+		out = in + 0.05f;
+	}
+	if(m <= in)
+	{
+		*x = *y = 0;
+		return;
+	}
+	k = MIN((m - in) / (out - in), 1.0f);
+	if(crv != NULL)
+	{
+		/* the stick's custom curve (v51.7) replaces the exponent */
+		k = CLAMP(curve_eval(crv, k), 0.0f, 1.0f);
+	}
+	else if(an->curve != 0U && an->curve != 100U)
+	{
+		k = powf(k, (float)an->curve * 0.01f);
+	}
+	k = ((float)an->anti_dz * 0.0001f + (1.0f - (float)an->anti_dz * 0.0001f) * k) / m;
+	*x = (int16_t)CLAMP(lroundf(fx * k * 32767.0f), -32767, 32767);
+	*y = (int16_t)CLAMP(lroundf(fy * k * 32767.0f), -32767, 32767);
 }
 
 static float tb_vel[2][2]; /* trackball: counts per second */
@@ -3450,7 +3482,7 @@ void remap_process(struct controller_report *r, float dt)
 			{
 				int16_t jx = x, jy = y;
 
-				stick_dead_zones(t, an, NULL, &jx, &jy);
+				stick_dead_zones(t, an, NULL, &jx, &jy, dt);
 				pad_joy[t][0] = (float)jx / 32767.0f;
 				pad_joy[t][1] = (float)jy / 32767.0f;
 				em = hypotf((float)jx, (float)jy) / 32767.0f;
@@ -3476,7 +3508,7 @@ void remap_process(struct controller_report *r, float dt)
 			{
 				int16_t jx = x, jy = y;
 
-				stick_dead_zones(t, an, NULL, &jx, &jy);
+				stick_dead_zones(t, an, NULL, &jx, &jy, dt);
 				xbox_stick[t][0] += (float)jx / 32767.0f;
 				xbox_stick[t][1] += (float)jy / 32767.0f;
 				em = hypotf((float)jx, (float)jy) / 32767.0f;
@@ -3966,7 +3998,7 @@ void remap_process(struct controller_report *r, float dt)
 
 		if(an->mode == REMAP_ANALOG_PASS)
 		{
-			stick_dead_zones(i, an, remap_curve_stick(i), &x, &y);
+			stick_dead_zones(i, an, remap_curve_stick(i), &x, &y, dt);
 			edge_fb(i, hypotf((float)x, (float)y) / 32767.0f, true, an->haptic, i, -1);
 		}
 		else if(an->mode == REMAP_ANALOG_XBOX)
@@ -3974,7 +4006,7 @@ void remap_process(struct controller_report *r, float dt)
 			int t = i ^ ((an->flags & REMAP_AF_OTHER_STICK) ? 1 : 0);
 
 			flick_on[i] = false;
-			stick_dead_zones(i, an, remap_curve_stick(i), &x, &y);
+			stick_dead_zones(i, an, remap_curve_stick(i), &x, &y, dt);
 			edge_fb(i, hypotf((float)x, (float)y) / 32767.0f, true, an->haptic, i, -1);
 			xbox_stick[t][0] += (float)x / 32767.0f;
 			xbox_stick[t][1] += (float)y / 32767.0f;
