@@ -11,11 +11,11 @@
  * - When cfg != NULL and cfg->enabled == 0: pass through untouched.
  * - When cfg != NULL and cfg->enabled != 0: read attack, release, reversal, bubble (0..10000).
  * - When cfg == NULL: fall back to 2500 (25%) baseline for prototyping.
- * The damping alphas below are per-report values tuned at the stock ~125 Hz report rate;
- * dt rescales them (alpha = 1 - (1 - alpha)^(dt / SF_DT_REF)) so the feel is the same at
- * any rate. At 1 kHz the raw alphas converged in a few milliseconds and were invisible.
+ * The damping alphas below are per-report values tuned at the 1 kHz report rate (1 ms);
+ * dt rescales them (alpha = 1 - (1 - alpha)^(dt / SF_DT_REF)) so the feel stays consistent
+ * if the report interval varies.
  */
-#define SF_DT_REF 0.008f
+#define SF_DT_REF 0.001f
 
 static inline void custom_apply_stick_filters(int slot, float dt,
                                               const struct remap_stick_filter *cfg,
